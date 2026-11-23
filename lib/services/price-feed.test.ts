@@ -53,7 +53,13 @@ describe('Robinhood contract pricing', () => {
 describe('weightedMedianPrice', () => {
   it('ignores a single outlier pool', () => {
     const pool = (price: number, usd: number) => ({ price, pair: { liquidity: { usd } } });
-    expect(weightedMedianPrice([pool(1.0, 900_000), pool(3.2, 400_000), pool(1.01, 600_000)])).toBe(1.01);
+    expect(weightedMedianPrice([pool(1.0, 900_000), pool(3.2, 400_000), pool(1.01, 600_000)])).toBe(1.0);
     expect(weightedMedianPrice([pool(2, 10_000)])).toBe(2);
+  });
+
+  it('drops a misreported pool whose liquidity is inflated by the same wrong price', () => {
+    const pool = (price: number, usd: number) => ({ price, pair: { liquidity: { usd } } });
+    const pools = [pool(628, 700_000), pool(23_600_290, 8e12), pool(631, 200_000), pool(625, 80_000)];
+    expect(weightedMedianPrice(pools)).toBe(628);
   });
 });

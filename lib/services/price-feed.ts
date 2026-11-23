@@ -198,11 +198,22 @@ interface DexPair {
   info?: { imageUrl?: string }; // логотип токена (є не у всіх пар)
 }
 
-/** Median of the pool prices, each pool weighted by its USD liquidity. */
+/** A pool priced this many times away from the other pools' median is a bad reading. */
+const MAX_POOL_SPREAD = 3;
+
+/**
+ * Median of the pool prices, each pool weighted by its USD liquidity. Pools far from the plain
+ * (lower) median are dropped first: a misreported pool also reports its liquidity at the wrong price,
+ * so its weight grows with the error (one such pool once priced MU at $23.6M instead of $630).
+ */
 export function weightedMedianPrice(
   candidates: ReadonlyArray<{ pair: { liquidity?: { usd?: number } }; price: number }>,
 ): number {
-  const sorted = [...candidates].sort((a, b) => a.price - b.price);
+  const byPrice = [...candidates].sort((a, b) => a.price - b.price);
+  const middle = byPrice[Math.floor((byPrice.length - 1) / 2)]!.price;
+  const sorted = byPrice.filter(
+    (c) => c.price <= middle * MAX_POOL_SPREAD && c.price >= middle / MAX_POOL_SPREAD,
+  );
   const total = sorted.reduce((sum, c) => sum + (c.pair.liquidity?.usd ?? 0), 0);
   let seen = 0;
   for (const c of sorted) {

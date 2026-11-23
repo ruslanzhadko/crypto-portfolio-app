@@ -19,13 +19,18 @@ describe('falsePriceJumps', () => {
     expect((await falsePriceJumps([repair], gate({ CATEUSDT: 0.04 }))).size).toBe(0);
   });
 
-  it('keeps the move when the ticker is another coin with the same symbol', async () => {
-    expect((await falsePriceJumps([cate], gate({ CATEUSDT: 7 }))).size).toBe(0);
+  it('without a Gate opinion drops an extreme rise the 24h change does not explain', async () => {
+    const mu = { symbol: 'MU', previous: 628.88, next: 23_600_290, change24h: 6 };
+    expect(await falsePriceJumps([mu], gate({}))).toEqual(new Set([mu]));
+    expect((await falsePriceJumps([cate], gate({ CATEUSDT: 7 }))).size).toBe(1);
+    expect((await falsePriceJumps([cate], vi.fn().mockRejectedValue(new Error('down')))).size).toBe(1);
   });
 
-  it('keeps the move when Gate has no such coin or is down', async () => {
-    expect((await falsePriceJumps([cate], gate({}))).size).toBe(0);
-    expect((await falsePriceJumps([cate], vi.fn().mockRejectedValue(new Error('down')))).size).toBe(0);
+  it('without a Gate opinion keeps a rise backed by the 24h change, smaller rises and any fall', async () => {
+    const pump = { symbol: 'PUMP', previous: 0.01, next: 0.2, change24h: 1500 };
+    const rise = { symbol: 'RISE', previous: 1, next: 5, change24h: 0 };
+    const fall = { symbol: 'MU', previous: 23_600_290, next: 628.88, change24h: 6 };
+    expect((await falsePriceJumps([pump, rise, fall], gate({}))).size).toBe(0);
   });
 
   it('does not ask Gate about ordinary moves, first prices or odd symbols', async () => {

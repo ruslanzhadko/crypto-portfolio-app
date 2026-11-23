@@ -321,7 +321,9 @@ async function recalculateBalances(): Promise<number> {
   const priced = balances.flatMap((b) => {
     const resolved = resolveBalancePrice(b, feedPrices, cgPriceMap);
     if (!resolved || resolved.price <= 0 || !Number.isFinite(resolved.price)) return [];
-    return [{ b, resolved, symbol: b.tokenSymbol, previous: b.priceUsd, next: resolved.price }];
+    return [
+      { b, resolved, symbol: b.tokenSymbol, previous: b.priceUsd, next: resolved.price, change24h: resolved.change24h },
+    ];
   });
   // Coins with a CoinGecko id were already checked against it in resolveBalancePrice.
   const falseJumps = await falsePriceJumps(priced.filter((p) => !p.b.coingeckoId));

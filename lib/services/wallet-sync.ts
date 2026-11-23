@@ -510,7 +510,7 @@ async function applyReferencePrices(tokens: EnrichedToken[]): Promise<void> {
   }
 }
 
-/** Coins without CoinGecko keep their stored price when Gate rejects a sharp move (price-jump.ts). */
+/** Coins without CoinGecko keep their stored price when a sharp move looks false (price-jump.ts). */
 async function keepPricesOfFalseJumps(
   tokens: EnrichedToken[],
   stored: Array<{ chainName: string; tokenAddress: string; tokenSymbol: string; priceUsd: number }>,
@@ -525,6 +525,7 @@ async function keepPricesOfFalseJumps(
       symbol: t.symbol,
       previous: previous.get(tokenKey(t.chainName, t.address, t.symbol)) ?? 0,
       next: t.priceUsd,
+      change24h: t.priceChange24h,
     }));
   for (const { token, previous: price } of await falsePriceJumps(moves)) {
     token.priceUsd = price;
