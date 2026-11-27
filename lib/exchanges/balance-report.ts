@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { isDemoUser } from "@/lib/demo/config";
-import { formatKyivTime, sendTelegramHtml } from "@/lib/services/telegram";
+import { sendTelegramHtml } from "@/lib/services/telegram";
 import { exchangesEnabled } from "./config";
 import { D, sum } from "./decimal";
 import { getCapitalOverview } from "./portfolio";
@@ -33,6 +33,10 @@ type Report = {
   live: Row[];
   lastTotal: string | null;
   lastAt: number | null;
+  /** Kyiv day of the last daily change; the first midnight after a start reports the past day. */
+  day: string;
+  /** Total of about 24 hours ago, loaded in the midnight window. */
+  dayBase: string | null;
 };
 
 const ACTIVE = ["PENDING", "ACTIVE", "PARTIAL", "ERROR"];
@@ -51,20 +55,24 @@ export function liveEquity(row: Pick<Row, "exchange" | "hyperCoreMigratedAt">, r
 const usd = (value: string) =>
   `$${Number(value).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
-export function formatBalanceReport(total: string, previous: string | null, at = new Date()) {
-  const lines = [`💼 <b>Баланс: ${usd(total)}</b>`];
-  if (previous !== null) {
-    const change = new D(total).minus(previous);
-    const percent = new D(previous).isZero() ? null : change.div(previous).times(100);
-    const sign = change.isNegative() ? "−" : "+";
-    const icon = change.isZero() ? "▫️" : change.isNegative() ? "📉" : "📈";
-    lines.push(
-      `${icon} ${sign}${usd(change.abs().toFixed())}${percent ? ` (${sign}${percent.abs().toFixed(2)}%)` : ""}`,
-    );
-  }
-  lines.push(`⏱ ${formatKyivTime(at)}`);
+function changeLine(total: string, previous: string) {
+  const change = new D(total).minus(previous);
+  const percent = new D(previous).isZero() ? null : change.div(previous).times(100);
+  const sign = change.isNegative() ? "−" : "+";
+  const icon = change.isZero() ? "▫️" : change.isNegative() ? "📉" : "📈";
+  return `${icon} ${sign}${usd(change.abs().toFixed())}${percent ? ` (${sign}${percent.abs().toFixed(2)}%)` : ""}`;
+}
+
+/** The total and its change since the last message; at midnight the change over the day instead. */
+export function formatBalanceReport(total: string, previous: string | null, dayBase: string | null = null) {
+  const lines = [`<b>${usd(total)}</b>`];
+  if (dayBase !== null) lines.push(`За сутки: ${changeLine(total, dayBase)}`);
+  else if (previous !== null) lines.push(changeLine(total, previous));
   return lines.join("\n");
 }
+
+/** Calendar day in Kyiv, e.g. 2026-11-28. */
+export const kyivDay = (at: number) => new Date(at).toLocaleDateString("en-CA", { timeZone: "Europe/Kyiv" });
 
 export class BalanceReportService {
   private reports = new Map<string, Report>();
@@ -109,22 +117,38 @@ export class BalanceReportService {
           })
         : [];
       const known = this.reports.get(r.id);
+      const day = known?.day ?? kyivDay(now - WINDOW_MS);
+      // The window that starts a new Kyiv day: the database is awake, read the total of a day ago.
+      const dayBase =
+        day !== kyivDay(now) ? await this.totalDayAgo(r.userId, now) : (known?.dayBase ?? null);
       const intervalMs = Math.max(MIN_INTERVAL_MS, r.intervalMinutes * 60_000);
       next.set(r.id, {
         id: r.id,
         userId: r.userId,
         chatId: r.chatId,
         intervalMs,
-        nextAt: known?.nextAt ?? now,
+        nextAt: dayBase !== null ? now : (known?.nextAt ?? now),
         walletsUsd: overview.walletsUsd,
         stored,
         live,
         lastTotal: known?.lastTotal ?? null,
         lastAt: known?.lastAt ?? null,
+        day,
+        dayBase,
       });
     }
     this.reports = next;
     console.log(`[balance-report] ${next.size} report(s)`);
+  }
+
+  private async totalDayAgo(userId: string, now: number) {
+    const row = await prisma.portfolioCapitalSnapshot.findFirst({
+      where: { userId, complete: true, bucket: { lte: new Date(now - 86_400_000) } },
+      orderBy: { bucket: "desc" },
+      select: { totalUsd: true, bucket: true },
+    });
+    // Too old a point would not be "a day".
+    return row && row.bucket.getTime() > now - 90_000_000 ? row.totalUsd.toFixed() : null;
   }
 
   /** Starts the due reports in the background; never blocks the worker loop. */
@@ -162,7 +186,9 @@ export class BalanceReportService {
     report.nextAt = now + report.intervalMs;
     const total = await this.total(report, now);
     try {
-      await sendTelegramHtml(report.chatId, formatBalanceReport(total, report.lastTotal, new Date()));
+      await sendTelegramHtml(report.chatId, formatBalanceReport(total, report.lastTotal, report.dayBase));
+      report.day = kyivDay(now);
+      report.dayBase = null;
       report.lastTotal = total;
       report.lastAt = now;
     } catch {

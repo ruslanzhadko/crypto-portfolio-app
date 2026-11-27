@@ -40,9 +40,11 @@ describe("liveEquity", () => {
 
 describe("formatBalanceReport", () => {
   it("shows the total and the change since the last message", () => {
-    expect(formatBalanceReport("12345.678", null)).toContain("💼 <b>Баланс: $12,345.68</b>");
-    const text = formatBalanceReport("990", "1000");
-    expect(text).toContain("📉 −$10.00 (−1.00%)");
+    expect(formatBalanceReport("12345.678", null)).toBe("<b>$12,345.68</b>");
+    expect(formatBalanceReport("990", "1000")).toBe("<b>$990.00</b>\n📉 −$10.00 (−1.00%)");
+  });
+  it("shows the change over the day at midnight", () => {
+    expect(formatBalanceReport("1100", "1090", "1000")).toBe("<b>$1,100.00</b>\nЗа сутки: 📈 +$100.00 (+10.00%)");
   });
 });
 
@@ -65,6 +67,8 @@ describe("BalanceReportService", () => {
     live: [row("a"), row("b")],
     lastTotal: null as string | null,
     lastAt: null as number | null,
+    day: "2026-11-28",
+    dayBase: null as string | null,
   });
 
   it("adds live exchange equity to the wallets and keeps the stored value where a read fails", async () => {
@@ -80,5 +84,17 @@ describe("BalanceReportService", () => {
     await service.send(r, 200_000);
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(send.mock.calls[1]![1]).toContain("▫️ +$0.00 (+0.00%)");
+  });
+
+  it("sends the day's change once, then the usual change again", async () => {
+    fetchMock.mockResolvedValue(result(account("50")));
+    const service = new BalanceReportService();
+    const r = { ...report(), day: "2026-11-27", dayBase: "150", lastTotal: "170" };
+    const midnight = Date.parse("2026-11-27T22:00:00Z");
+    await service.send(r, midnight);
+    expect(send.mock.calls[0]![1]).toContain("<b>$200.00</b>\nЗа сутки: 📈 +$50.00 (+33.33%)");
+    expect(r).toMatchObject({ day: "2026-11-28", dayBase: null });
+    await service.send(r, midnight + 300_000);
+    expect(send.mock.calls[1]![1]).not.toContain("За сутки");
   });
 });
