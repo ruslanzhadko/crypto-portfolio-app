@@ -13,6 +13,28 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "2026-11-27",
+    title: {
+      ru: "Депозиты и выводы бирж в Telegram",
+      uk: "Депозити й виведення бірж у Telegram",
+      en: "Exchange deposits and withdrawals in Telegram",
+    },
+    items: {
+      ru: [
+        "Бот сообщает о каждом депозите и выводе на подключённых биржах за 1–2 минуты, при любой сумме.",
+        "Когда перевод выполнен, сообщение обновляется; вывод на свой кошелёк подписан его названием.",
+      ],
+      uk: [
+        "Бот повідомляє про кожен депозит і виведення на підключених біржах за 1–2 хвилини, за будь-якої суми.",
+        "Коли переказ виконано, повідомлення оновлюється; виведення на свій гаманець підписане його назвою.",
+      ],
+      en: [
+        "The bot reports every deposit and withdrawal on connected exchanges within 1–2 minutes, of any size.",
+        "The message updates once the transfer completes; a withdrawal to your own wallet shows its name.",
+      ],
+    },
+  },
+  {
     date: "2026-11-21",
     title: {
       ru: "Aster: капитал с USD1 в залоге",

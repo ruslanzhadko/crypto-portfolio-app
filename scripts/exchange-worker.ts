@@ -15,6 +15,7 @@ import {
   workerHeartbeat,
 } from "../lib/exchanges/worker";
 import { PositionAlertService } from "../lib/positions/alert-service";
+import { TransferAlertService } from "../lib/exchanges/transfer-alerts";
 import { refreshPositionView } from "../lib/positions/view-refresh";
 import { createAlertSignalClient } from "../lib/alerts/signal-client";
 import { sleep } from "../lib/exchanges/transport";
@@ -72,6 +73,8 @@ async function main() {
   // Position alerts: background polling for users who turned them on (POSITION_ALERTS.md).
   const alerts = new PositionAlertService();
   const daily = new DailySummary();
+  // Deposits and withdrawals in Telegram: exchange history read every 2 minutes, compared in memory.
+  const transfers = new TransferAlertService();
   const alertSignal = createAlertSignalClient();
   setPositionObserver((c, result, at) => alerts.observe(c, result, at));
   setRecentReader((c, maxAgeMs) => alerts.recent(c, maxAgeMs));
@@ -85,6 +88,13 @@ async function main() {
         activity?.positionAlertsVersion() ?? null,
       );
       if (alerts.size) await alerts.pollDue();
+      const transfersReloaded = await transfers
+        .maybeReload(activity?.positionAlertsVersion() ?? null)
+        .catch(() => {
+          console.error("[transfer-alerts] reload failed");
+          return false;
+        });
+      transfers.tick();
       await alerts.resolveClosed();
       await alerts.importClosed();
       const corrected = (await alerts.recheckClosed()) || (await alerts.reconcileEstimates());
@@ -93,7 +103,7 @@ async function main() {
       // Yesterday's trading summary, once right after midnight in Kyiv.
       const summarized = await daily.maybeRun();
       // In idle mode nothing else keeps the database awake: close the pool after touching it.
-      if (!fast && (reloaded || corrected || users.length || summarized)) await prisma.$disconnect();
+      if (!fast && (reloaded || transfersReloaded || corrected || users.length || summarized)) await prisma.$disconnect();
     } catch {
       console.error("[position-alerts] cycle failed; retrying next round");
     }

@@ -24,6 +24,8 @@ export const positionAlertSettingsSchema = z
     excludedConnections: z.array(z.string().min(1).max(64)).max(50),
     /** Yesterday's closed trades in Telegram after midnight (Kyiv); does not start polling. */
     dailySummary: z.boolean().default(false),
+    /** Deposits and withdrawals in Telegram; unset follows the position alerts (on when any is on). */
+    transfers: z.boolean().optional(),
   })
   .strict();
 
@@ -53,4 +55,9 @@ export function readPositionAlertSettings(value: unknown): PositionAlertSettings
 /** True when at least one kind is on: only then does the worker poll this user's positions. */
 export function anyPositionAlert(settings: PositionAlertSettings): boolean {
   return settings.opened || settings.closed || settings.pnlSign || settings.liquidation;
+}
+
+/** Transfer alerts (deposits and withdrawals of exchanges and wallets). */
+export function transferAlertsOn(settings: PositionAlertSettings): boolean {
+  return settings.transfers ?? anyPositionAlert(settings);
 }
