@@ -1,0 +1,84 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const send = vi.hoisted(() => vi.fn(async (_chatId: string, _text: string) => 1 as number | null));
+const fetchMock = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/db/prisma", () => ({ prisma: {} }));
+vi.mock("./portfolio", () => ({ getCapitalOverview: vi.fn() }));
+vi.mock("./worker", () => ({
+  connectionClient: vi.fn(async () => ({ touched: 0, adapter: { fetch: fetchMock } })),
+}));
+vi.mock("@/lib/services/telegram", async (original) => ({
+  ...(await original<typeof import("@/lib/services/telegram")>()),
+  sendTelegramHtml: send,
+}));
+import { ExchangeError, type SyncResult } from "./types";
+import { BalanceReportService, formatBalanceReport, liveEquity } from "./balance-report";
+
+const account = (equityUsd: string | null, kind: "spot" | "futures" = "futures", errorCode = null as never) => ({
+  accountKey: kind,
+  kind,
+  mode: "",
+  equityUsd,
+  availableUsd: null,
+  unrealizedPnlUsd: null,
+  complete: true,
+  errorCode,
+  balances: [],
+});
+const result = (...accounts: ReturnType<typeof account>[]): SyncResult => ({ accounts, failedAccounts: [] });
+const row = (id: string, exchange = "bybit") => ({ id, exchange, hyperCoreMigratedAt: null }) as never;
+
+describe("liveEquity", () => {
+  it("sums the accounts and gives up when one is unknown", () => {
+    expect(liveEquity(row("a"), result(account("10.5"), account("4.5", "spot")))).toBe("15");
+    expect(liveEquity(row("a"), result(account("10"), account(null)))).toBeNull();
+    expect(liveEquity(row("a"), { ...result(account("10")), failedAccounts: [{ accountKey: "x", kind: "spot", errorCode: "UNAVAILABLE" }] })).toBeNull();
+  });
+  it("counts nothing for a Hyperliquid account the wallet still covers", () => {
+    expect(liveEquity(row("h", "hyperliquid"), result(account("99")))).toBe("0");
+  });
+});
+
+describe("formatBalanceReport", () => {
+  it("shows the total and the change since the last message", () => {
+    expect(formatBalanceReport("12345.678", null)).toContain("💼 <b>Баланс: $12,345.68</b>");
+    const text = formatBalanceReport("990", "1000");
+    expect(text).toContain("📉 −$10.00 (−1.00%)");
+  });
+});
+
+describe("BalanceReportService", () => {
+  beforeEach(() => {
+    send.mockClear();
+    fetchMock.mockReset();
+  });
+  const report = () => ({
+    id: "r",
+    userId: "u",
+    chatId: "-1001",
+    intervalMs: 120_000,
+    nextAt: 0,
+    walletsUsd: "100",
+    stored: new Map([
+      ["a", "50"],
+      ["b", "30"],
+    ]),
+    live: [row("a"), row("b")],
+    lastTotal: null as string | null,
+    lastAt: null as number | null,
+  });
+
+  it("adds live exchange equity to the wallets and keeps the stored value where a read fails", async () => {
+    fetchMock.mockResolvedValueOnce(result(account("70"))).mockRejectedValueOnce(new ExchangeError("RATE_LIMIT"));
+    const service = new BalanceReportService();
+    const r = report();
+    await service.send(r, 1000);
+    expect(send).toHaveBeenCalledWith("-1001", expect.stringContaining("$200.00"));
+    expect(r.lastTotal).toBe("200");
+    expect(r.nextAt).toBe(121_000);
+    // The rate-limited connection is not asked again for a while.
+    fetchMock.mockResolvedValue(result(account("70")));
+    await service.send(r, 200_000);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(send.mock.calls[1]![1]).toContain("▫️ +$0.00 (+0.00%)");
+  });
+});

@@ -44,6 +44,7 @@ model User {
   capitalEvents CapitalEvent[]
   closedTrades ClosedTrade[]
   holdingSeries TokenHoldingSeries?
+  balanceReports BalanceReport[]
 
   @@index([email])
 }
@@ -507,6 +508,19 @@ model PortfolioCapitalSnapshot {
   sources Json
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([userId, bucket])
+}
+
+/// Total balance posted to a Telegram chat or channel every few minutes (lib/exchanges/balance-report.ts).
+model BalanceReport {
+  id String @id @default(cuid())
+  userId String
+  /// Private chat id, channel id (-100…) or @channel; the bot must be an admin of a channel.
+  chatId String
+  intervalMinutes Int @default(5)
+  enabled Boolean @default(true)
+  createdAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, chatId])
 }
 
 model CapitalEvent {

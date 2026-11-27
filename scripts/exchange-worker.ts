@@ -16,6 +16,7 @@ import {
 } from "../lib/exchanges/worker";
 import { PositionAlertService } from "../lib/positions/alert-service";
 import { TransferAlertService } from "../lib/exchanges/transfer-alerts";
+import { BalanceReportService } from "../lib/exchanges/balance-report";
 import { refreshPositionView } from "../lib/positions/view-refresh";
 import { createAlertSignalClient } from "../lib/alerts/signal-client";
 import { sleep } from "../lib/exchanges/transport";
@@ -75,6 +76,8 @@ async function main() {
   const daily = new DailySummary();
   // Deposits and withdrawals in Telegram: exchange history read every 2 minutes, compared in memory.
   const transfers = new TransferAlertService();
+  // Total balance in a Telegram chat or channel every few minutes; exchanges read in memory.
+  const balances = new BalanceReportService();
   const alertSignal = createAlertSignalClient();
   setPositionObserver((c, result, at) => alerts.observe(c, result, at));
   setRecentReader((c, maxAgeMs) => alerts.recent(c, maxAgeMs));
@@ -95,6 +98,11 @@ async function main() {
           return false;
         });
       transfers.tick();
+      const balancesReloaded = await balances.maybeReload().catch(() => {
+        console.error("[balance-report] reload failed");
+        return false;
+      });
+      balances.tick();
       await alerts.resolveClosed();
       await alerts.importClosed();
       const corrected = (await alerts.recheckClosed()) || (await alerts.reconcileEstimates());
@@ -103,7 +111,7 @@ async function main() {
       // Yesterday's trading summary, once right after midnight in Kyiv.
       const summarized = await daily.maybeRun();
       // In idle mode nothing else keeps the database awake: close the pool after touching it.
-      if (!fast && (reloaded || transfersReloaded || corrected || users.length || summarized)) await prisma.$disconnect();
+      if (!fast && (reloaded || transfersReloaded || balancesReloaded || corrected || users.length || summarized)) await prisma.$disconnect();
     } catch {
       console.error("[position-alerts] cycle failed; retrying next round");
     }
