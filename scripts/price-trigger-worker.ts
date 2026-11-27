@@ -12,6 +12,7 @@ import {
 import { createAlertSignalClient } from "../lib/alerts/signal-client";
 import { createTriggersVersionClient } from "../lib/triggers/signal";
 import { createUpdatePricesCaller } from "../lib/triggers/update-prices";
+import { WalletTransferAlertService } from "../lib/wallets/transfer-alerts";
 import {
   deliverFiring,
   loadActiveTriggers,
@@ -39,6 +40,8 @@ const engine = new TriggerEngine();
 const versions = createTriggersVersionClient();
 const walletPrices = createUpdatePricesCaller();
 const alertSignal = createAlertSignalClient();
+// Wallet sends and receives in Telegram, read once per window (lib/wallets/transfer-alerts.ts).
+const walletTransfers = new WalletTransferAlertService();
 let mapping = new Map<string, { venue: Venue; pair: string }>();
 let coingecko = new Map<string, number>();
 let coingeckoAt = 0;
@@ -103,6 +106,11 @@ async function tick() {
     await reload(slot === -1 ? "started" : "window", now);
     slot = currentWindow;
     await updating;
+    // After the price update, so the two never share the provider's rate limit.
+    await walletTransfers
+      .reload()
+      .then(() => walletTransfers.poll())
+      .catch(() => console.warn("[wallet-transfers] window failed; next window retries"));
     // Close pooled connections so they cannot keep the database awake.
     await prisma.$disconnect();
   } else if (versions && now - versionPolledAt >= VERSION_POLL_MS) {

@@ -15,22 +15,25 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     date: "2026-11-27",
     title: {
-      ru: "Депозиты и выводы бирж в Telegram",
-      uk: "Депозити й виведення бірж у Telegram",
-      en: "Exchange deposits and withdrawals in Telegram",
+      ru: "Переводы бирж и кошельков в Telegram",
+      uk: "Перекази бірж і гаманців у Telegram",
+      en: "Exchange and wallet transfers in Telegram",
     },
     items: {
       ru: [
         "Бот сообщает о каждом депозите и выводе на подключённых биржах за 1–2 минуты, при любой сумме.",
         "Когда перевод выполнен, сообщение обновляется; вывод на свой кошелёк подписан его названием.",
+        "Отправки и поступления на кошельках приходят раз в 30 минут, спам не присылается.",
       ],
       uk: [
         "Бот повідомляє про кожен депозит і виведення на підключених біржах за 1–2 хвилини, за будь-якої суми.",
         "Коли переказ виконано, повідомлення оновлюється; виведення на свій гаманець підписане його назвою.",
+        "Надсилання й надходження на гаманцях приходять раз на 30 хвилин, спам не надсилається.",
       ],
       en: [
         "The bot reports every deposit and withdrawal on connected exchanges within 1–2 minutes, of any size.",
         "The message updates once the transfer completes; a withdrawal to your own wallet shows its name.",
+        "Wallet sends and receives arrive every 30 minutes, spam is left out.",
       ],
     },
   },
