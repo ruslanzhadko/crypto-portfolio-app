@@ -433,6 +433,8 @@ describe("PositionAlertService", () => {
       expect(adapter.closedTrades).not.toHaveBeenCalled();
 
       expect(await service.recheckClosed(25_000 + 2 * MIN)).toBe(true);
+      // The close's own coin is named: the exchange need not find it through its ledger.
+      expect(adapter.closedTrades.mock.calls[0]![2]).toEqual(["BTCUSDT"]);
       expect(revise).toHaveBeenCalledTimes(1);
       const [userId, event] = revise.mock.calls[0]!;
       expect(userId).toBe("u1");
@@ -503,9 +505,10 @@ describe("PositionAlertService", () => {
       await service.recheckClosed(25_000 + 2 * MIN);
       await service.recheckClosed(25_000 + 10 * MIN);
       await service.recheckClosed(25_000 + 30 * MIN);
-      expect(adapter.closedTrades).toHaveBeenCalledTimes(3);
-      await service.recheckClosed(25_000 + 60 * MIN);
-      expect(adapter.closedTrades).toHaveBeenCalledTimes(3);
+      await service.recheckClosed(25_000 + 120 * MIN);
+      expect(adapter.closedTrades).toHaveBeenCalledTimes(4);
+      await service.recheckClosed(25_000 + 240 * MIN);
+      expect(adapter.closedTrades).toHaveBeenCalledTimes(4);
       expect(revise).not.toHaveBeenCalled();
     });
 

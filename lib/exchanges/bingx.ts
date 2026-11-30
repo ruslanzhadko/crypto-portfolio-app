@@ -94,9 +94,10 @@ export class BingxAdapter implements ExchangeAdapter {
   }
   /**
    * Position history needs a symbol: the coins come from the income ledger (realized PnL), then
-   * each coin's positions are read for the whole range at once.
+   * each coin's positions are read for the whole range at once. Known `symbols` (a recheck of one
+   * close) are read directly: the ledger may have no realized PnL entry for a close at all.
    */
-  async closedTrades(since: number, until: number) {
+  async closedTrades(since: number, until: number, known?: string[]) {
     const DAY = 86_400_000;
     const WEEK = 7 * DAY;
     // Without the income type filter (if the exchange refuses it) realized PnL entries are picked here.
@@ -117,8 +118,8 @@ export class BingxAdapter implements ExchangeAdapter {
       );
     };
     // The income ledger answers a day at a time (a wider range comes back empty, as ccxt also reads it).
-    const symbols = new Set<string>();
-    for (let start = since; start < until; start += DAY) {
+    const symbols = new Set<string>(known ?? []);
+    for (let start = since; !known?.length && start < until; start += DAY) {
       const end = Math.min(until, start + DAY - 1);
       let rows: Record<string, unknown>[];
       try {

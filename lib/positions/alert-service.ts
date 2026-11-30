@@ -39,7 +39,7 @@ const EXACT_DEADLINE_MS = 2 * 60_000;
 /** The closing trade needs a moment to show up in the exchange's position history. */
 const IMPORT_DELAY_MS = 60_000;
 /** A close that went out as an estimate is checked again this long after it was seen. */
-const RECHECK_DELAYS_MS = [2 * 60_000, 10 * 60_000, 30 * 60_000];
+const RECHECK_DELAYS_MS = [2 * 60_000, 10 * 60_000, 30 * 60_000, 2 * 60 * 60_000];
 /** Fills read before a position's opening, so its first fill is inside the range. */
 const RECHECK_MARGIN_MS = 60 * 60_000;
 /** A position whose opening is unknown (seen before a restart) is looked for this far back. */
@@ -667,7 +667,7 @@ export class PositionAlertService {
       duration === null
         ? item.closedAt - RECHECK_UNKNOWN_OPEN_MS
         : item.closedAt - duration - RECHECK_MARGIN_MS;
-    const trades = await adapter.closedTrades(from, now).catch((error: unknown) => {
+    const trades = await adapter.closedTrades(from, now, [p.symbol]).catch((error: unknown) => {
       // The ledger's figure is not lost when the trade cannot be read yet.
       if (pnl === null) throw error;
       return [];

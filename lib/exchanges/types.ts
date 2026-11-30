@@ -104,10 +104,14 @@ export interface ExchangeAdapter {
   closedResult?(
     input: import("./closed-result").ClosedInput,
   ): Promise<string | null>;
-  /** Fully closed positions between two moments (ms) from the exchange's own history. */
+  /**
+   * Fully closed positions between two moments (ms) from the exchange's own history. `symbols`, when
+   * given, are the only coins of interest; adapters that find coins another way may ignore it.
+   */
   closedTrades?(
     since: number,
     until: number,
+    symbols?: string[],
   ): Promise<import("./closed-trades").ClosedTradeRow[]>;
   close(): Promise<void>;
 }

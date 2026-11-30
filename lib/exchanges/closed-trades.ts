@@ -510,7 +510,9 @@ export async function reconcileEstimatedTrades(
       const from = Math.min(
         ...candidates.map((e) => (e.openedAt ?? new Date(now - RECONCILE_DAYS * DAY_MS)).getTime()),
       );
-      const trades = await adapter.closedTrades(from - RECONCILE_MARGIN_MS, now);
+      const trades = await adapter.closedTrades(from - RECONCILE_MARGIN_MS, now, [
+        ...new Set(candidates.map((e) => e.symbol)),
+      ]);
       const matched = matchEstimates(candidates, trades);
       await saveClosedTrades(
         connection,

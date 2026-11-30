@@ -366,3 +366,35 @@ describe("BingX perpetual margin assets", () => {
     expect((await unpriced.fetch(false)).accounts[0]!.equityUsd).toBeNull();
   });
 });
+
+describe("BingX closed trades of a known coin", () => {
+  it("reads the coin's orders even when the ledger has no realized PnL for it", async () => {
+    const o = (id: string, side: string, qty: string, price: string, at: number, profit = "0") => ({
+      orderId: id,
+      symbol: "VANA-USDT",
+      side,
+      positionSide: "LONG",
+      executedQty: qty,
+      avgPrice: price,
+      profit,
+      commission: "-0.5",
+      status: "FILLED",
+      updateTime: at,
+    });
+    const request = vi.fn(async (path: string) => ({
+      code: 0,
+      data:
+        path === "user/income"
+          ? []
+          : path === "trade/positionHistory"
+            ? { positionHistory: [] }
+            : { orders: [o("1", "BUY", "2000", "0.6689", 1000), o("2", "SELL", "2000", "0.6564", 2000, "-25")] },
+    }));
+    const adapter = new BingxAdapter(request, async () => new Map());
+    const trades = await adapter.closedTrades(0, 10_000, ["VANA-USDT"]);
+    expect(request.mock.calls.some(([path]) => path === "user/income")).toBe(false);
+    expect(trades).toEqual([
+      expect.objectContaining({ base: "VANA", side: "long", entryPrice: "0.6689", closedAt: 2000, pnl: "-26" }),
+    ]);
+  });
+});
