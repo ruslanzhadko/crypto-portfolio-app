@@ -13,6 +13,8 @@ import { formatTransferAlert } from "./transfer-alert-format";
 import type { Transfer } from "./transfers";
 
 const START = Date.parse("2026-11-27T10:00:00Z");
+/** Reads happen right after the start: known transfers are not yet old enough to be forgotten. */
+const NOW = START + 5 * 60_000;
 const transfer = (over: Partial<Transfer> = {}): Transfer => ({
   direction: "deposit",
   asset: "USDT",
@@ -46,7 +48,7 @@ describe("TransferAlertService.compare", () => {
     await service.compare(w, [
       transfer({ externalId: "old", occurredAt: new Date(START - 60_000) }),
       transfer({ externalId: "new" }),
-    ]);
+    ], NOW);
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0]).toEqual(["42", expect.stringContaining("Депозит: 1,000 USDT")]);
   });
@@ -54,21 +56,21 @@ describe("TransferAlertService.compare", () => {
   it("sends a new transfer once and edits the message when its status changes", async () => {
     const service = new TransferAlertService(START);
     const w = watched();
-    await service.compare(w, []);
-    await service.compare(w, [transfer()]);
-    await service.compare(w, [transfer()]);
+    await service.compare(w, [], NOW);
+    await service.compare(w, [transfer()], NOW);
+    await service.compare(w, [transfer()], NOW);
     expect(send).toHaveBeenCalledTimes(1);
-    await service.compare(w, [transfer({ status: "completed" })]);
+    await service.compare(w, [transfer({ status: "completed" })], NOW);
     expect(edit).toHaveBeenCalledWith("42", 7, expect.stringContaining("✅ выполнен"));
   });
 
   it("does not report a failed transfer, nor known ones after an empty answer", async () => {
     const service = new TransferAlertService(START);
     const w = watched();
-    await service.compare(w, [transfer({ externalId: "a", occurredAt: new Date(START - 1) })]);
-    await service.compare(w, []);
-    await service.compare(w, [transfer({ externalId: "a", occurredAt: new Date(START - 1) })]);
-    await service.compare(w, [transfer({ externalId: "b", status: "failed" })]);
+    await service.compare(w, [transfer({ externalId: "a", occurredAt: new Date(START - 1) })], NOW);
+    await service.compare(w, [], NOW);
+    await service.compare(w, [transfer({ externalId: "a", occurredAt: new Date(START - 1) })], NOW);
+    await service.compare(w, [transfer({ externalId: "b", status: "failed" })], NOW);
     expect(send).not.toHaveBeenCalled();
   });
 });
