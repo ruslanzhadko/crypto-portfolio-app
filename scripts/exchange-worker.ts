@@ -26,7 +26,7 @@ import {
   createWalletSyncClient,
   takeDueDeposits,
 } from "../lib/exchanges/deposit-watch";
-import { ACTIVITY_POLL_MS, nextIdleSlot } from "../lib/exchanges/config";
+import { ACTIVITY_IDLE_POLL_MS, nextIdleSlot } from "../lib/exchanges/config";
 
 const ACTIVE_HEARTBEAT_MS = 20_000;
 // Private to the worker (owned by its user in the image), not the shared temp directory.
@@ -211,7 +211,7 @@ async function main() {
           await prisma.$disconnect();
         }
         await sleep(
-          Math.max(0, Math.min(ACTIVITY_POLL_MS, idleWakeAt - Date.now())),
+          Math.max(0, Math.min(ACTIVITY_IDLE_POLL_MS, idleWakeAt - Date.now())),
         );
       } catch {
         console.error(

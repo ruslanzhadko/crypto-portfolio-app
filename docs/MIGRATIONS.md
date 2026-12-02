@@ -24,7 +24,7 @@
 | Telegram listener | GCP VM, контейнер `cryptoportfolio-listener-production` из того же образа, деплой из `main`. Render `crypto-telegram-feed` удалён 25.10 | $0 | Без изменений |
 | Ценовые триггеры | GCP VM, контейнер `cryptoportfolio-triggers-production` (§5a) с 22.10; `Check triggers` в cron-job.org выключен | $0 | Без изменений |
 | `update-prices` | GCP VM, контейнер триггеров зовёт `/api/cron/update-prices` в окне :00/:30 (§5b) с 24.10; задача в cron-job.org выключена | $0, будит БД раз в 30 мин | Без изменений |
-| Сигнал «пользователь смотрит» | Vercel Runtime Cache, `/api/worker/activity`, опрос worker каждые 10 с | $0 (вызовы функций в лимите Hobby) | Без изменений |
+| Сигнал «пользователь смотрит» | Vercel Runtime Cache, `/api/worker/activity`, опрос worker 10 с при зрителях / 30 с в простое, listener 10 с / 60 с | $0; было ~1M вызовов/мес при опросе 10 с (лимит Hobby 1M) — 02.12 снижено | Без изменений |
 | Резервные копии | Ручная, на компьютере владельца (путь — в `docs/private/`) (20.10, до миграции) | $0 | Ежедневно с VM в R2/B2 (§8) |
 
 Бюджет: ориентир $10–15/мес, потолок ~$20. Ожидаемо после всех шагов: VPS ~$5–12 +

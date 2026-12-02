@@ -37,6 +37,17 @@ describe("worker activity client", () => {
     expect(init.headers.Authorization).toBe(`Bearer ${"x".repeat(40)}`);
   });
 
+  it("polls less often while nobody is watching", async () => {
+    const fetchImpl = respond([]);
+    const client = createActivityClient(env, fetchImpl)!;
+    await client.poll(0);
+    await client.poll(11_000);
+    await client.poll(29_000);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    await client.poll(31_000);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it("hands out each position view request once", async () => {
     const view = { id: "r1", userId: "u", chatId: 1, messageId: 2, at: 100_000 };
     const fetchImpl = vi.fn(async () => ({
@@ -48,7 +59,8 @@ describe("worker activity client", () => {
     expect(client.takePositionViews()).toEqual([view]);
     expect(client.takePositionViews()).toEqual([]);
     // Still listed at the next poll: not handed out again.
-    await client.poll(111_000);
+    await client.poll(131_000);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(client.takePositionViews()).toEqual([]);
   });
 

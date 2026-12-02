@@ -79,8 +79,10 @@ export default async function middleware(req: NextRequest) {
   return handleI18nRouting(req);
 }
 
+// Worker routes are called by the VM around the clock with their own Bearer secret;
+// running middleware on them would double the function invocations.
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|icons|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!api/worker/|_next/static|_next/image|favicon.ico|icons|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };

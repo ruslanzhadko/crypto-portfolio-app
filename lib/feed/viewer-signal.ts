@@ -1,4 +1,6 @@
 const POLL_TIMEOUT_MS = 5000;
+/** While the feed is closed the signal is read once a minute: each read is a Vercel function invocation. */
+export const FEED_IDLE_POLL_MS = 60_000;
 
 /**
  * Listener side of the viewer signal. Returns null when the signal is not
@@ -12,8 +14,11 @@ export function createFeedViewerSignal(
   const secret = env.EXCHANGE_WORKER_SIGNAL_SECRET?.trim();
   if (!url || !secret) return null;
   let lastKnown = true;
+  let polledAt = Number.NEGATIVE_INFINITY;
   return {
     async poll(now = Date.now()) {
+      if (!lastKnown && now - polledAt < FEED_IDLE_POLL_MS) return false;
+      polledAt = now;
       try {
         const res = await fetchImpl(url, {
           headers: { Authorization: `Bearer ${secret}` },

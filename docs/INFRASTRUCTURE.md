@@ -151,8 +151,8 @@ VPS: background service ── REST/WebSocket ──► биржи, Telegram, ц
 **Реализовано 20.10.2026**, работает в production:
 
 - Сигнал: API бирж/дашборда/кошельков отмечают пользователя в Vercel Runtime Cache
-  (`lib/exchanges/activity.ts`, не чаще раза в минуту, срок 10 минут). Worker раз в 10 с
-  читает `GET /api/worker/activity` (Bearer `EXCHANGE_WORKER_SIGNAL_SECRET`, для защищённого
+  (`lib/exchanges/activity.ts`, не чаще раза в минуту, срок 10 минут). Worker читает
+  (раз в 10 с при зрителях, иначе раз в 30 с; middleware на `/api/worker/*` не запускается) `GET /api/worker/activity` (Bearer `EXCHANGE_WORKER_SIGNAL_SECRET`, для защищённого
   Preview — `EXCHANGE_ACTIVITY_BYPASS`). Входящие порты на VM не нужны. Первоначальный
   вариант с HMAC-push через Cloudflare Tunnel отложен до живого канала (§3.4).
 - Появившемуся зрителю задания переносятся на «сейчас» (кроме заданий в backoff).
@@ -176,7 +176,7 @@ VPS: background service ── REST/WebSocket ──► биржи, Telegram, ц
 - **`update-prices` / синхронизация кошельков (сделано 24.10):** тот же контейнер зовёт сайт в окне
   :00/:30 (MIGRATIONS.md §5b).
 - **Telegram listener (сделано 21.10):** посты копятся в памяти и пишутся пачкой в окне
-  :00/:30; пока кто-то читает ленту (`feedUntil` из `/api/worker/activity`, опрос раз в 10 с) —
+  :00/:30; пока кто-то читает ленту (`feedUntil` из `/api/worker/activity`: опрос раз в 10 с при открытой ленте, иначе раз в минуту) —
   сразу. Без настроенного сигнала пишет каждый пост сразу. При остановке контейнера
   удержанные посты записываются (до 8 с); после сбоя недостающее подтягивается дозагрузкой
   последних 30 сообщений канала. Обновления каналов от Telegram приходят ненадёжно, поэтому listener

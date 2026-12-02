@@ -36,7 +36,7 @@
                  │ снимок старше 60 с
                  ▼
          Runtime Cache: { userId, chatId, messageId }
-                 ▼ (worker и так читает /api/worker/activity раз в 10 с)
+                 ▼ (worker и так читает /api/worker/activity раз в 10–30 с)
          worker: память опроса уведомлений, если ей меньше 15 с, иначе один adapter.fetch(false)
                  ▼
          одна правка этого сообщения; в БД ничего не пишется

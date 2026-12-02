@@ -1,11 +1,11 @@
-import { ACTIVITY_POLL_MS, ACTIVITY_TTL_MS } from "./config";
+import { ACTIVITY_IDLE_POLL_MS, ACTIVITY_POLL_MS, ACTIVITY_TTL_MS } from "./config";
 import {
   parseViewRequests,
   type PositionViewRequest,
 } from "../positions/view-requests";
 
 export type ActivityClient = {
-  /** Current viewers; polls the web app at most every ACTIVITY_POLL_MS. */
+  /** Current viewers; polls the web app every ACTIVITY_POLL_MS with viewers, else every ACTIVITY_IDLE_POLL_MS. */
   poll(now?: number): Promise<Set<string>>;
   isActive(userId: string): boolean;
   /** Moment position alert settings last changed, from the same response; null when unknown. */
@@ -49,7 +49,8 @@ export function createActivityClient(
 
   return {
     async poll(now = Date.now()) {
-      if (now - polledAt < ACTIVITY_POLL_MS) return active(now);
+      const every = active(now).size ? ACTIVITY_POLL_MS : ACTIVITY_IDLE_POLL_MS;
+      if (now - polledAt < every) return active(now);
       polledAt = now;
       try {
         const res = await fetchImpl(url, {
