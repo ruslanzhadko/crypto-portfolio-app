@@ -32,7 +32,12 @@ export const metadata: Metadata = {
     title: 'CryptoPortfolio',
     statusBarStyle: 'default',
   },
+  // An `icons` object here replaces the file-based app/icon.png, so the favicon has to be listed too.
   icons: {
+    icon: [
+      { url: '/icons/app-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/app-512.png', sizes: '512x512', type: 'image/png' },
+    ],
     apple: [{ url: '/icons/app-180.png', sizes: '180x180', type: 'image/png' }],
   },
   description:
