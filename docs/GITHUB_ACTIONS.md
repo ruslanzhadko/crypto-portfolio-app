@@ -6,7 +6,9 @@ deploys the production worker (`cryptoportfolio-worker-production`, configured b
 GitHub environment, which holds the SSH access to that VM. Push to `develop`
 only runs the checks. The sections below describe the original preview setup.
 The VM builds the Docker image; GitHub holds only a restricted SSH key, never
-the Neon password or exchange encryption keys. Vercel deploys independently.
+the Neon password or exchange encryption keys. Since 12.2026 the website image
+(`Dockerfile.web`) is built here (job `web-image`, needs the repository variable
+`WEB_APP_URL`), pushed to public GHCR and started by the same VM script.
 
 Checks use an automatically created, disposable PostgreSQL service in GitHub,
 not Neon. They run the behavior/security regressions, database integration,
@@ -93,7 +95,7 @@ name=cryptoportfolio-worker-production
 
 Provision that environment file securely, migrate production schema after a
 backup, enable your own user first, and only then merge to main. Future main
-pushes update both Vercel and the production worker automatically. Database
+pushes update the website and the production worker on the VM automatically. Database
 migrations and changes to the root-owned deployment script remain explicit
 operations; ordinary source pushes do not perform them.
 

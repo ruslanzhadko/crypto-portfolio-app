@@ -224,7 +224,7 @@ SignedSize = baseSize для Long, −baseSize для Short
 ## 8. Окружения и выпуск (выполнен 20.10.2026)
 
 С 20.10.2026 одно окружение — production (`main`); биржи видны пользователям из
-`EXCHANGES_PILOT_USER_IDS` (Vercel и env воркера на VM). Превью Vercel отключены, тестовая ветка Neon удалена. Рискованные
+`EXCHANGES_PILOT_USER_IDS` (`web.env` сайта и env воркера на VM). Тестовая ветка Neon удалена. Рискованные
 проверки — на одноразовом PostgreSQL в Docker (CI делает так же: `playwright.exchanges.config.ts`
 принимает только `127.0.0.1/exchange_test`) или во временной ветке Neon от production. Локальная
 `.env` указывает на production: не запускать с ней тесты и worker. Как выпускали — MIGRATIONS.md §4.

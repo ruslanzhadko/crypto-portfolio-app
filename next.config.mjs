@@ -5,6 +5,8 @@ const withNextIntl = createNextIntlPlugin('./i18n/request.ts');
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // The VM image (Dockerfile.web) runs the self-contained server; Vercel builds stay as they are.
+  ...(process.env.BUILD_STANDALONE === '1' ? { output: 'standalone' } : {}),
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'assets.coingecko.com' },
@@ -14,7 +16,8 @@ const nextConfig = {
       { protocol: 'https', hostname: 'cdn.dexscreener.com' },
     ],
   },
-  serverExternalPackages: ['@prisma/client', 'bcryptjs', 'ccxt'],
+  // @vercel/functions stays one module per process: its in-memory cache replaces Runtime Cache off Vercel.
+  serverExternalPackages: ['@prisma/client', 'bcryptjs', 'ccxt', '@vercel/functions'],
 };
 
 export default withNextIntl(nextConfig);

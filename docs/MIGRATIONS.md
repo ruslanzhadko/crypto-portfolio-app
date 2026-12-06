@@ -18,13 +18,13 @@
 
 | Компонент | Где сейчас (22.10.2026) | Стоимость сейчас | Цель |
 | --- | --- | --- | --- |
-| Web + API | Vercel Hobby, функции в `fra1` (Франкфурт); деплой только из `main`, превью отключены | $0 | Без изменений |
+| Web + API | Vercel Hobby на паузе с 03.12 (лимит CPU и вызовов) → контейнер `cryptoportfolio-web` + Caddy на VM (§5c) | $0 | VM |
 | БД | Neon, проект `cryptoportfolio` (`aws-eu-central-1`), ветка `production` (0,25 CU), других веток нет | Launch с 19.10.2026, $0,106/CU·ч, без жёсткого лимита трат | Free с 1.11 (если укладываемся) или Launch $3–8/мес |
 | Exchange worker | GCP VM `cryptoportfolio-worker`, `europe-central2-a`, контейнер `cryptoportfolio-worker-production` из `main` | Пробный период GCP (~до января 2027) | Платный VPS в декабре |
 | Telegram listener | GCP VM, контейнер `cryptoportfolio-listener-production` из того же образа, деплой из `main`. Render `crypto-telegram-feed` удалён 25.10 | $0 | Без изменений |
 | Ценовые триггеры | GCP VM, контейнер `cryptoportfolio-triggers-production` (§5a) с 22.10; `Check triggers` в cron-job.org выключен | $0 | Без изменений |
 | `update-prices` | GCP VM, контейнер триггеров зовёт `/api/cron/update-prices` в окне :00/:30 (§5b) с 24.10; задача в cron-job.org выключена | $0, будит БД раз в 30 мин | Без изменений |
-| Сигнал «пользователь смотрит» | Vercel Runtime Cache, `/api/worker/activity`, опрос worker 10 с при зрителях / 30 с в простое, listener 10 с / 60 с | $0; было ~1M вызовов/мес при опросе 10 с (лимит Hobby 1M) — 02.12 снижено | Без изменений |
+| Сигнал «пользователь смотрит» | Runtime Cache (на VM — память процесса сайта), `/api/worker/activity`, опрос worker 10 с при зрителях / 30 с в простое, listener 10 с / 60 с | $0; было ~1M вызовов/мес при опросе 10 с (лимит Hobby 1M) — 02.12 снижено | Без изменений |
 | Резервные копии | Ручная, на компьютере владельца (путь — в `docs/private/`) (20.10, до миграции) | $0 | Ежедневно с VM в R2/B2 (§8) |
 
 Бюджет: ориентир $10–15/мес, потолок ~$20. Ожидаемо после всех шагов: VPS ~$5–12 +
@@ -34,8 +34,9 @@
 
 | Место | Что там | Кто читает |
 | --- | --- | --- |
-| Vercel → Environment Variables | БД (`DATABASE_URL`, `DIRECT_URL`), авторизация, API-ключи провайдеров, бот Telegram, `CRON_SECRET`, биржевые `EXCHANGE*`. Полная таблица — INFRASTRUCTURE.md §6a | Сайт и API |
 | VM: `~/.config/cryptoportfolio/exchange-production.env` (600) | Production БД, `EXCHANGES_ENABLED`, пилот, keyring шифрования, fingerprint, IP, `EXCHANGE_WORKER_SIGNAL_SECRET`, `EXCHANGE_ACTIVITY_URL` (production), CoinGecko, `TELEGRAM_BOT_TOKEN` (уведомления по позициям), `DEMO_USER_ID` | Контейнер `cryptoportfolio-worker-production` |
+| VM: `~/.config/cryptoportfolio/web.env` (600) | Все переменные сайта (бывший Vercel Production, §5c п. 5) + `AUTH_URL`, `AUTH_TRUST_HOST=true` | Контейнер `cryptoportfolio-web` |
+| GitHub → переменная репозитория `WEB_APP_URL` | Публичный адрес сайта, вшивается в образ при сборке | Job `web-image` |
 | VM: `/etc/cryptoportfolio-worker-deploy.conf` (root, 600) | `branch=main`, state `/var/lib/cryptoportfolio-worker-production-deploy`, env-файл, имя контейнера | Root-скрипт деплоя |
 | VM: `~/.config/cryptoportfolio/telegram-feed.env` (600) | `DATABASE_URL`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_USER_SESSION`, `EXCHANGE_ACTIVITY_URL`, `EXCHANGE_WORKER_SIGNAL_SECRET` (значения без кавычек) | Контейнер `cryptoportfolio-listener-production` |
 | VM: `~/.config/cryptoportfolio/price-triggers.env` (600) | `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `COINGECKO_API_KEY` (и `COINGECKO_BASE_URL`, если есть), `EXCHANGE_ACTIVITY_URL`, `EXCHANGE_WORKER_SIGNAL_SECRET`, `CRON_SECRET` (как в Vercel), `DEMO_USER_ID` | Контейнер `cryptoportfolio-triggers-production` |
@@ -44,8 +45,8 @@
 
 Правила: keyring шифрования (`EXCHANGE_ENCRYPTION_KEYS`) у сайта и worker одного окружения
 одинаковый и никогда не хранится в БД; старые версии ключа не удалять, пока ими что-то
-зашифровано. Секрет сигнала одинаковый в Vercel и в env worker. Ротация секрета сигнала:
-новый в Vercel → redeploy → новый в env worker → пересоздать контейнер (см. §6.4).
+зашифровано. Секрет сигнала одинаковый в `web.env` и в env worker. Ротация секрета сигнала:
+новый в `web.env` и в env worker → пересоздать контейнеры (см. §6.4).
 
 ## 3. Neon: возврат на Free 1 ноября
 
@@ -270,6 +271,53 @@ cd ~/.config/cryptoportfolio && grep -E '^(EXCHANGES_ENABLED|EXCHANGES_PILOT_USE
 В логе: `wallet prices are updated in every :00/:30 window here (UPDATE_PRICES_LOCAL)`. Откат: удалить
 строку `UPDATE_PRICES_LOCAL=1`, пересоздать контейнер.
 
+## 5c. Сайт: Vercel → VM (декабрь 2026)
+
+Причина: 03.12 Vercel Hobby поставил проект на паузу (Active CPU 7 ч из 4, вызовы 1M из 1M).
+Образ сайта `ghcr.io/ruslanzhadko/crypto-portfolio-app-web:<sha>` (`Dockerfile.web`, standalone) собирает
+GitHub Actions (job `web-image`, только если задана переменная репозитория `WEB_APP_URL`); скрипт деплоя
+на VM тянет его, запускает `cryptoportfolio-web` (алиас `web`, сеть `cryptoportfolio`, лимит 1 ГБ) и Caddy
+`cryptoportfolio-proxy` (80/443, сертификат Let's Encrypt для хоста из `NEXT_PUBLIC_APP_URL`). Новый
+контейнер сайта заменяет старый только после healthcheck; неудачный коммит помечается `web-failed`.
+Runtime Cache вне Vercel — память процесса (`@vercel/functions`), сигналы worker → сайт работают как раньше.
+Cron Vercel больше не нужны: цены и триггеры уже на VM (§5a, §5b).
+
+1. **Адрес (решение 06.12): поддомен DuckDNS**, позже — свой домен (~$10/год). duckdns.org → войти (GitHub/Google)
+   → создать `<имя>.duckdns.org` → в поле `current ip` вписать IP VM → update ip. IP VM статический, программа
+   обновления IP не нужна; при переезде на VPS (§6) здесь же меняется IP — адрес, вход Google/Telegram, webhook и
+   сессии остаются. Проверка: `nslookup <имя>.duckdns.org` возвращает IP VM. Не `sslip.io`: там адрес зависит от IP.
+   Переход на свой домен позже: новый `WEB_APP_URL` и адрес в `web.env`, шаг 8 заново.
+2. **Порты** (Cloud Shell):
+   `gcloud compute firewall-rules create cryptoportfolio-web --allow tcp:80,tcp:443,udp:443 --target-tags cryptoportfolio-web`
+   и `gcloud compute instances add-tags cryptoportfolio-worker --zone europe-central2-a --tags cryptoportfolio-web`.
+3. **GitHub:** Settings → Secrets and variables → Actions → Variables: `WEB_APP_URL=https://<адрес>`.
+   После первого push в `main` с этой переменной: Packages → `crypto-portfolio-app-web` → Package settings →
+   Change visibility → **Public** (в образе нет секретов; VM тянет его без логина).
+4. **Память VM:** `free -m`; если свободно меньше ~1,2 ГБ — swap 2 ГБ
+   (`sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab`).
+5. **Env сайта.** На своём ПК: `vercel env pull web.env --environment production`. Docker не снимает
+   кавычки и не должен видеть `VERCEL*` (иначе сайт грузит скрипты Vercel Analytics), поэтому:
+   `grep -v '^VERCEL' web.env | grep -v '^#' | sed -E 's/^([A-Za-z0-9_]+)="(.*)"$/\1=\2/' > web.clean.env`.
+   Заменить/добавить: `NEXT_PUBLIC_APP_URL`, `NEXTAUTH_URL`, `AUTH_URL` = новый адрес, `AUTH_TRUST_HOST=true`.
+   Загрузить на VM (кнопка Upload в SSH-окне GCP) в `~/.config/cryptoportfolio/web.env`, `chmod 600`,
+   на ПК оба файла удалить.
+6. **Worker, listener, триггеры** ходят на сайт внутри VM: в `exchange-production.env`, `telegram-feed.env`,
+   `price-triggers.env` → `EXCHANGE_ACTIVITY_URL=http://web:3000/api/worker/activity`.
+7. **Скрипт деплоя** переустановить (команда из §5 с SHA коммита этого этапа), затем полный передеплой, чтобы
+   все контейнеры перечитали env и вошли в сеть:
+   `sudo bash -c 'source /etc/cryptoportfolio-worker-deploy.conf; rm -f "$state/deployed"' && sudo /usr/local/sbin/cryptoportfolio-worker-update`.
+   В выводе: `Website deployed: <sha>`, `Proxy started for <домен>`.
+8. **Внешние сервисы:** Google Cloud Console → OAuth client → добавить origin `https://<адрес>` и redirect
+   `https://<адрес>/api/auth/callback/google`; BotFather → бот → разрешённый домен/redirect для входа через
+   Telegram; после входа админом — «Установить webhook» в админке (берёт `NEXT_PUBLIC_APP_URL`).
+9. **Проверка:** `https://<адрес>/api/health?db=1` → `db: up`; вход; страница бирж обновляется;
+   `sudo docker logs --tail 50 cryptoportfolio-worker-production` без ошибок activity.
+10. **Vercel:** Settings → Git → Disconnect (иначе после сброса лимита он снова начнёт собирать `main`);
+    проект удалить, когда VM-версия поработает неделю.
+
+Логи: `sudo docker logs cryptoportfolio-web`, `sudo docker logs cryptoportfolio-proxy` (выпуск сертификата).
+Откат на Vercel: только после сброса лимита или на Pro; вернуть `EXCHANGE_ACTIVITY_URL` и Git-подключение.
+
 ## 6. Переезд VM: GCP → платный VPS (этап E2, декабрь)
 
 ### 6.1 Выбор
@@ -277,7 +325,7 @@ cd ~/.config/cryptoportfolio && grep -E '^(EXCHANGES_ENABLED|EXCHANGES_PILOT_USE
 1. Кандидаты: Варшава (текущая страна, все биржи работают), Украина (основная аудитория,
    все биржи обслуживают Украину; риск перебоев электроэнергии). Германия и Нидерланды —
    рискованно из-за MiCA; США, Сингапур, Гонконг, Канада — исключить (INFRASTRUCTURE.md §5).
-2. Требования: KVM, 2 vCPU / 2–4 ГБ RAM, 40 ГБ диск, фиксированный IPv4 (желательно
+2. Требования: KVM, 2 vCPU / 4 ГБ RAM (сайт ~0,2–0,5 ГБ сверх воркеров), 40 ГБ диск, фиксированный IPv4 (желательно
    переносимый между серверами), почасовая оплата для пробы, для Украины — ЦОД с
    ИБП и генераторами.
 3. На пробной почасовой VM запустить `node scripts/exchange-geo-probe.mjs`: все строки `OK`.
@@ -288,7 +336,7 @@ cd ~/.config/cryptoportfolio && grep -E '^(EXCHANGES_ENABLED|EXCHANGES_PILOT_USE
    (имя env-файла, пользователь, ветка) — сейчас они ожидают `exchange-dev.env` и `rzhadko`.
 2. Собрать на новой VM: Docker, пользователь деплоя, root-owned
    `/usr/local/sbin/cryptoportfolio-worker-update`, env-файлы worker и listener (права 600),
-   NTP. Проверить исходящий IP: `curl -s https://ipinfo.io/ip`.
+   `web.env` сайта, открытые порты 80/443, NTP. Проверить исходящий IP: `curl -s https://ipinfo.io/ip`.
 3. **Добавить новый IP в whitelist каждого биржевого ключа рядом со старым** (биржи
    допускают несколько IP; у Aster — в списке IP API Wallet). Старый IP пока не удалять.
 4. В GitHub Environment обновить `WORKER_HOST`, `WORKER_KNOWN_HOSTS` (host key сверять через
@@ -299,11 +347,12 @@ cd ~/.config/cryptoportfolio && grep -E '^(EXCHANGES_ENABLED|EXCHANGES_PILOT_USE
 1. Остановить worker на GCP: `sudo docker stop cryptoportfolio-worker-dev` (или production-имя).
    Отключить там автообновление, чтобы push не запустил его снова.
 2. Запустить worker на новой VM (ручной запуск скрипта деплоя или push в ветку).
-3. Обновить `EXCHANGE_WORKER_PUBLIC_IP` в Vercel и env worker (это значение показывается в
-   форме подключения), redeploy Vercel.
+3. Обновить `EXCHANGE_WORKER_PUBLIC_IP` в `web.env` и env worker (это значение показывается в
+   форме подключения), пересоздать контейнеры.
 4. Проверить: healthcheck `healthy`; запросы `/api/worker/activity` идут с нового IP
-   (`vercel logs requests`); свежая синхронизация каждой биржи без `IP_RESTRICTED`.
-5. Перенести listener (§5) и, если уже сделаны, сервисы живого канала и триггеров.
+   (`docker logs cryptoportfolio-web`); свежая синхронизация каждой биржи без `IP_RESTRICTED`.
+5. Перенести listener (§5), триггеры и сайт: остановить `cryptoportfolio-web` и `cryptoportfolio-proxy` на старой
+   VM, сменить A-запись домена на новый IP (TTL заранее 5 мин), Caddy на новой VM сам получит сертификат.
 
 ### 6.4 После
 
@@ -369,7 +418,6 @@ IP остаётся в whitelist до конца проверки.
 | `reserveRequest` (лимит запросов к биржам) хранить в памяти worker, а не писать в БД на каждый запрос | Меньше записей в активном режиме | Низкая |
 | `adapter.verify()` не на каждом цикле, а раз в N минут | Меньше запросов к биржам | Низкая |
 | `commitResult` писать балансы/позиции только при изменениях | Меньше записей и WAL | Средняя |
-| Опрос сигнала активности раз в 15 с в production | −1/3 вызовов функций Vercel | Тривиально |
 | Срок хранения ленты (30 дней) и `NotificationLog`, агрегация старых снимков капитала (INFRASTRUCTURE.md §6; `PriceHistory` удалена 25.10) | −~20 МБ хранения | Низкая, после бэкапа |
 | Фото ленты в R2 вместо `bytea` | Меньше размер БД и egress | Средняя |
 | Живой канал (§3.4) и WebSocket бирж | Секундные обновления без нагрузки на БД | Высокая |
@@ -390,5 +438,6 @@ IP остаётся в whitelist до конца проверки.
 | 28–31 октября | Снять графики Neon, решить Free/Launch |
 | 1 ноября | Смена тарифа Neon (если решено) |
 | Ноябрь | Уведомления по позициям (этап 1), затем живой канал |
-| Декабрь | Выбор провайдера, проба стран, переезд VM (§6), удаление ресурсов GCP |
+| 03.12 | Vercel Hobby на паузе; сайт переезжает на VM (§5c) |
+| Декабрь | Выбор провайдера, проба стран, переезд VM вместе с сайтом (§6), удаление ресурсов GCP |
 | Январь 2027 | Конец пробного периода GCP — к этому моменту на GCP ничего не должно работать |

@@ -77,8 +77,13 @@ export default async function LocaleLayout({
             </PrizeProvider>
           </SessionProvider>
         </NextIntlClientProvider>
-        <SpeedInsights />
-        <Analytics />
+        {/* Vercel-only scripts; the self-hosted build has no /_vercel endpoints. */}
+        {process.env.VERCEL && (
+          <>
+            <SpeedInsights />
+            <Analytics />
+          </>
+        )}
       </body>
     </html>
   );

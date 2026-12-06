@@ -88,12 +88,37 @@ jobs:
           path: test-results/
           if-no-files-found: ignore
           retention-days: 3
-  deploy:
+  # Website image for the VM (Dockerfile.web). Skipped until the repository variable WEB_APP_URL
+  # (public https address of the site) is set; the VM then keeps running without a website.
+  web-image:
     needs: check
+    if: github.ref_name == 'main' && vars.WEB_APP_URL != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Build and push the website image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_URL: ${{ vars.WEB_APP_URL }}
+          IMAGE: ghcr.io/ruslanzhadko/crypto-portfolio-app-web:${{ github.sha }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker build -f Dockerfile.web --build-arg NEXT_PUBLIC_APP_URL="$APP_URL"             --label org.opencontainers.image.source=https://github.com/${{ github.repository }}             --label "org.opencontainers.image.revision=${{ github.sha }}" -t "$IMAGE" .
+          docker push "$IMAGE"
+  deploy:
+    needs: [check, web-image]
     # One environment since October 2026: the VM runs only the production
     # worker (from main); develop pushes are checked but not deployed. The
     # `worker-preview` environment holds the SSH access to that same VM.
-    if: github.ref_name == 'main'
+    # Runs when the website image was pushed or deliberately skipped (WEB_APP_URL not set yet).
+    if: >-
+      !cancelled() && github.ref_name == 'main' && needs.check.result == 'success' &&
+      (needs.web-image.result == 'success' || needs.web-image.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: worker-preview

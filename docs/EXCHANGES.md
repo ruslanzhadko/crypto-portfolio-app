@@ -107,19 +107,17 @@ EXCHANGE_WORKER_PUBLIC_IP=<фиксированный исходящий IP work
 Режимы worker «активный / простой» (без них worker будит Neon круглосуточно):
 
 ```dotenv
-# Vercel (Production/Preview) и worker — одинаковое значение, минимум 32 символа
+# Сайт (web.env) и worker — одинаковое значение, минимум 32 символа
 EXCHANGE_WORKER_SIGNAL_SECRET=<случайная строка>
-# Только worker: адрес приложения, которое он опрашивает (10 с при зрителях, иначе 30 с; без БД)
-EXCHANGE_ACTIVITY_URL=https://<домен приложения>/api/worker/activity
-# Только worker и только для защищённого Preview: Protection Bypass for Automation
-EXCHANGE_ACTIVITY_BYPASS=<секрет обхода защиты Vercel>
+# Только worker: адрес сайта внутри VM (10 с при зрителях, иначе 30 с; без БД)
+EXCHANGE_ACTIVITY_URL=http://web:3000/api/worker/activity
 ```
 
 Пока пользователь открыт на страницах бирж, позиций, дашборда или кошельков (и 10 минут
 после последнего запроса), его подключения обновляются как раньше — каждые ~30 с.
 Без зрителей все подключения синхронизируются одним окном в начале каждого получаса
 (`:00`/`:30`), после чего worker закрывает соединения с БД. Сигнал «пользователь смотрит»
-хранится в Vercel Runtime Cache, а не в PostgreSQL. Если `EXCHANGE_ACTIVITY_URL` или
+хранится в памяти сайта (`@vercel/functions` getCache; на Vercel — Runtime Cache), а не в PostgreSQL. Если `EXCHANGE_ACTIVITY_URL` или
 секрет не заданы, worker работает по-старому (быстро для всех). Docker healthcheck читает
 локальный файл, а не БД. Подробнее — [INFRASTRUCTURE.md](INFRASTRUCTURE.md) §3.1.
 

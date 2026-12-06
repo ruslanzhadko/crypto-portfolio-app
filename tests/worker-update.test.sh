@@ -80,4 +80,26 @@ if SSH_ORIGINAL_COMMAND='arbitrary command' bash /source/deploy/worker-update.sh
   echo 'Expected invalid SSH command rejection'; exit 1
 fi
 [[ "$(wc -l < /tmp/mock/calls)" = "$before" ]]
-echo 'PASS: deployment, listener, trigger worker, unchanged commit, website-only commit, rollback, failed build, stale push, invalid command'
+# The website starts once its env file exists, on a website-only commit too, with Caddy for its host.
+printf 'AUTH_TRUST_HOST=true\nNEXT_PUBLIC_APP_URL=https://example.test\n' > /home/rzhadko/.config/cryptoportfolio/web.env
+rm -f /tmp/mock/unhealthy /tmp/mock/build-fail /var/lib/cryptoportfolio-worker-deploy/failed
+touch /tmp/mock/same-worker
+echo web1 > /tmp/mock/sha
+bash /source/deploy/worker-update.sh
+[[ "$(cat /tmp/mock/containers/cryptoportfolio-web)" = new ]]
+[[ ! -e /tmp/mock/containers/cryptoportfolio-web-next ]]
+[[ -e /tmp/mock/containers/cryptoportfolio-proxy ]]
+grep -q 'pull -q ghcr.io/ruslanzhadko/crypto-portfolio-app-web:web1' /tmp/mock/calls
+[[ "$(head -n 1 /var/lib/cryptoportfolio-worker-deploy/Caddyfile)" = 'example.test {' ]]
+# An unhealthy new website is removed; the running one stays and the run fails.
+echo retained > /tmp/mock/containers/cryptoportfolio-web
+echo web2 > /tmp/mock/sha
+touch /tmp/mock/unhealthy
+if bash /source/deploy/worker-update.sh; then echo 'Expected website failure'; exit 1; fi
+[[ "$(cat /tmp/mock/containers/cryptoportfolio-web)" = retained ]]
+[[ ! -e /tmp/mock/containers/cryptoportfolio-web-next ]]
+# The timer does not recreate the failed website again.
+before=$(wc -l < /tmp/mock/calls)
+if bash /source/deploy/worker-update.sh; then echo 'Expected website failure'; exit 1; fi
+! tail -n +"$((before + 1))" /tmp/mock/calls | grep -q '^run '
+echo 'PASS: deployment, listener, trigger worker, unchanged commit, website-only commit, rollback, failed build, stale push, invalid command, website, website rollback'

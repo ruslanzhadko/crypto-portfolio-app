@@ -11,6 +11,14 @@ listener_name=cryptoportfolio-listener-production
 # Price alert worker: same image, own secrets. Skipped while its env file is absent.
 triggers_env_file=/home/rzhadko/.config/cryptoportfolio/price-triggers.env
 triggers_name=cryptoportfolio-triggers-production
+# Website: image built by GitHub Actions (Dockerfile.web), Caddy in front for HTTPS. Skipped while the env file is absent.
+web_env_file=/home/rzhadko/.config/cryptoportfolio/web.env
+web_name=cryptoportfolio-web
+web_image_repo=ghcr.io/ruslanzhadko/crypto-portfolio-app-web
+proxy_name=cryptoportfolio-proxy
+proxy_image=caddy:2-alpine
+# All containers share this network: the workers reach the site as http://web:3000.
+network=cryptoportfolio
 repo=https://github.com/ruslanzhadko/crypto-portfolio-app.git
 branch=develop
 # Optional root-owned configuration for a separately installed production worker.
@@ -38,7 +46,7 @@ start_listener() {
   docker stop --time 20 "$listener_name" >/dev/null 2>&1 || true
   archive_logs "$listener_name"
   docker rm -f "$listener_name" >/dev/null 2>&1 || true
-  docker run -d --name "$listener_name" --restart unless-stopped     --env-file "$listener_env_file" --no-healthcheck --log-driver json-file     --log-opt max-size=10m --log-opt max-file=3     --security-opt no-new-privileges:true --cap-drop ALL     "$1" node --import tsx scripts/telegram-feed-listener.ts || { echo 'WARNING: listener failed to start.'; return 0; }
+  docker run -d --name "$listener_name" --network "$network" --restart unless-stopped     --env-file "$listener_env_file" --no-healthcheck --log-driver json-file     --log-opt max-size=10m --log-opt max-file=3     --security-opt no-new-privileges:true --cap-drop ALL     "$1" node --import tsx scripts/telegram-feed-listener.ts || { echo 'WARNING: listener failed to start.'; return 0; }
   for _ in {1..18}; do
     if docker logs "$listener_name" 2>&1 | grep -q 'listener started'; then echo 'Listener started.'; return 0; fi
     sleep 5
@@ -51,12 +59,80 @@ start_triggers() {
   docker stop --time 15 "$triggers_name" >/dev/null 2>&1 || true
   archive_logs "$triggers_name"
   docker rm -f "$triggers_name" >/dev/null 2>&1 || true
-  docker run -d --name "$triggers_name" --restart unless-stopped     --env-file "$triggers_env_file" --no-healthcheck --log-driver json-file     --log-opt max-size=10m --log-opt max-file=3     --security-opt no-new-privileges:true --cap-drop ALL     "$1" node --import tsx scripts/price-trigger-worker.ts || { echo 'WARNING: trigger worker failed to start.'; return 0; }
+  docker run -d --name "$triggers_name" --network "$network" --restart unless-stopped     --env-file "$triggers_env_file" --no-healthcheck --log-driver json-file     --log-opt max-size=10m --log-opt max-file=3     --security-opt no-new-privileges:true --cap-drop ALL     "$1" node --import tsx scripts/price-trigger-worker.ts || { echo 'WARNING: trigger worker failed to start.'; return 0; }
   for _ in {1..18}; do
     if docker logs "$triggers_name" 2>&1 | grep -q 'trigger worker started'; then echo 'Trigger worker started.'; return 0; fi
     sleep 5
   done
   echo 'WARNING: trigger worker has not reported readiness; inspect docker logs.'
+}
+ensure_network() {
+  docker network inspect "$network" >/dev/null 2>&1 || docker network create "$network" >/dev/null
+  # Containers created before the network existed join it without a restart.
+  local c
+  for c in "$name" "$listener_name" "$triggers_name"; do
+    docker container inspect "$c" >/dev/null 2>&1 && docker network connect "$network" "$c" >/dev/null 2>&1 || true
+  done
+}
+# Caddy gets certificates for the host of NEXT_PUBLIC_APP_URL and proxies to the web container.
+start_proxy() {
+  local domain conf
+  domain=$(sed -n 's#^NEXT_PUBLIC_APP_URL=https://\([A-Za-z0-9.-]*\).*#\1#p' "$web_env_file" | tail -n 1)
+  [[ -n "$domain" ]] || { echo 'WARNING: NEXT_PUBLIC_APP_URL=https://... missing in the web env file; proxy skipped.'; return 1; }
+  conf=$(printf '%s {\n\tencode zstd gzip\n\treverse_proxy web:3000\n}' "$domain")
+  if docker container inspect "$proxy_name" >/dev/null 2>&1 && [[ -f "$state/Caddyfile" ]] &&
+    [[ "$(cat "$state/Caddyfile")" == "$conf" ]]; then return 0; fi
+  printf '%s\n' "$conf" > "$state/Caddyfile"
+  docker rm -f "$proxy_name" >/dev/null 2>&1 || true
+  docker run -d --name "$proxy_name" --network "$network" --restart unless-stopped \
+    -p 80:80 -p 443:443 -p 443:443/udp \
+    -v cryptoportfolio-caddy-data:/data -v cryptoportfolio-caddy-config:/config \
+    -v "$state/Caddyfile:/etc/caddy/Caddyfile:ro" --log-driver json-file \
+    --log-opt max-size=10m --log-opt max-file=3 \
+    --security-opt no-new-privileges:true --cap-drop ALL --cap-add NET_BIND_SERVICE \
+    "$proxy_image" >/dev/null || { echo 'WARNING: proxy failed to start.'; return 1; }
+  echo "Proxy started for $domain."
+}
+# The new web container joins next to the old one (same alias), and replaces it only once healthy.
+start_web() {
+  [[ -s "$web_env_file" ]] || { echo 'Web env file absent; website skipped.'; return 0; }
+  local image="$web_image_repo:$1" next="${web_name}-next" healthy=false
+  ensure_network
+  if [[ $(docker inspect --format '{{.Config.Image}}' "$web_name" 2>/dev/null) == "$image" ]] &&
+    [[ $(docker inspect --format '{{.State.Running}}' "$web_name" 2>/dev/null) == true ]]; then
+    start_proxy; return
+  fi
+  # Like the worker: a commit whose website failed is not retried by the timer; a new push retries.
+  if [[ -f "$state/web-failed" ]] && [[ $(cat "$state/web-failed") == "$1" ]]; then
+    echo "Website $1 previously failed; remove $state/web-failed to retry."; return 1
+  fi
+  docker pull -q "$image" >/dev/null || { echo "WARNING: cannot pull $image; website unchanged."; return 1; }
+  docker rm -f "$next" >/dev/null 2>&1 || true
+  docker run -d --name "$next" --network "$network" --network-alias web --restart unless-stopped \
+    --env-file "$web_env_file" --memory 1g --log-driver json-file \
+    --log-opt max-size=10m --log-opt max-file=3 \
+    --security-opt no-new-privileges:true --cap-drop ALL "$image" >/dev/null ||
+    { echo 'WARNING: website failed to start.'; return 1; }
+  for _ in {1..24}; do
+    if [[ $(docker inspect --format '{{.State.Health.Status}}' "$next" 2>/dev/null) == healthy ]]; then healthy=true; break; fi
+    sleep 5
+  done
+  if ! $healthy; then
+    archive_logs "$next"; docker rm -f "$next" >/dev/null 2>&1 || true
+    printf '%s
+' "$1" > "$state/web-failed"
+    echo "WARNING: website $1 did not become healthy; previous one kept."; return 1
+  fi
+  if docker container inspect "$web_name" >/dev/null 2>&1; then
+    docker stop --time 15 "$web_name" >/dev/null 2>&1 || true
+    archive_logs "$web_name"; docker rm -f "$web_name" >/dev/null
+  fi
+  docker rename "$next" "$web_name"
+  echo "Website deployed: $1"
+  start_proxy || return 1
+  # Keep the running website image and the previous one.
+  docker images "$web_image_repo" --format '{{.CreatedAt}}	{{.Repository}}:{{.Tag}}' \
+    | sort -r | tail -n +3 | cut -f2 | xargs -r docker rmi >/dev/null 2>&1 || true
 }
 if [[ ! -d "$state/repo.git" ]]; then git init --bare "$state/repo.git"; fi
 git --git-dir="$state/repo.git" fetch --depth=1 "$repo" "refs/heads/$branch"
@@ -76,6 +152,7 @@ if [[ -f "$state/deployed" ]] && [[ $(cat "$state/deployed") == "$sha" ]]; then
   if [[ -s "$triggers_env_file" ]] && ! docker container inspect "$triggers_name" >/dev/null 2>&1; then
     start_triggers "cryptoportfolio-worker:git-$sha"
   fi
+  start_web "$sha" || exit 1
   exit 0
 fi
 # Website-only commits (components, messages, docs) do not change the image: keep the running containers.
@@ -86,6 +163,7 @@ if [[ -f "$state/deployed" ]] && [[ ! -f "$state/failed" ]]; then
     printf '%s
 ' "$sha" > "$state/deployed"
     echo "No worker changes since $deployed; containers kept: $sha"
+    start_web "$sha" || exit 1
     exit 0
   fi
 fi
@@ -130,7 +208,8 @@ if docker container inspect "$name" >/dev/null 2>&1; then
   had_old=true
 fi
 replacement_started=true
-docker run -d --name "$name" --restart unless-stopped \
+ensure_network
+docker run -d --name "$name" --network "$network" --restart unless-stopped \
   --env-file "$env_file" --log-driver json-file \
   --log-opt max-size=10m --log-opt max-file=3 \
   --security-opt no-new-privileges:true --cap-drop ALL "$image"
@@ -147,7 +226,11 @@ if $had_old; then archive_logs "$old"; docker rm "$old"; fi
 echo "Worker deployed and heartbeat verified: $sha"
 start_listener "$image"
 start_triggers "$image"
+web_ok=true
+start_web "$sha" || web_ok=false
 # Keep the running image and the previous one for rollback; drop older images and stale build cache
 # (the npm layer is ~1.3 GB per build and filled the 19 GB disk on 22.10).
 docker images cryptoportfolio-worker --format '{{.CreatedAt}}	{{.Repository}}:{{.Tag}}'   | sort -r | tail -n +3 | cut -f2 | xargs -r docker rmi >/dev/null 2>&1 || true
 docker builder prune -f --filter until=24h >/dev/null 2>&1 || true
+# A website failure leaves the workers deployed but makes the Actions run red.
+$web_ok
