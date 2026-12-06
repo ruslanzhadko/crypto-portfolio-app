@@ -1,6 +1,6 @@
 # Переносы, настройка и экономия — инструкции
 
-Создано 20 октября 2026 года, обновлено 21.10. Здесь собраны пошаговые инструкции для всех запланированных
+Создано 20 октября 2026 года, обновлено 06.12. Здесь собраны пошаговые инструкции для всех запланированных
 переносов и настроек: что делать, в каком порядке, как проверить и как откатить. Почему
 выбрана именно такая схема (причины расхода, архитектура, цены) — в
 [INFRASTRUCTURE.md](INFRASTRUCTURE.md). Выпуск бирж в production подробно — в
@@ -14,309 +14,133 @@
 - Каждое изменение проверять по факту (свежая синхронизация, ответ БД, график Neon), а не
   только по зелёному CI.
 
-## 1. Текущая инфраструктура и стоимость
+## 1. Текущая инфраструктура и стоимость (06.12.2026)
 
-| Компонент | Где сейчас (22.10.2026) | Стоимость сейчас | Цель |
+| Компонент | Где | Стоимость | Цель |
 | --- | --- | --- | --- |
-| Web + API | Vercel Hobby на паузе с 03.12 (лимит CPU и вызовов) → контейнер `cryptoportfolio-web` + Caddy на VM (§5c) | $0 | VM |
-| БД | Neon, проект `cryptoportfolio` (`aws-eu-central-1`), ветка `production` (0,25 CU), других веток нет | Launch с 19.10.2026, $0,106/CU·ч, без жёсткого лимита трат | Free с 1.11 (если укладываемся) или Launch $3–8/мес |
-| Exchange worker | GCP VM `cryptoportfolio-worker`, `europe-central2-a`, контейнер `cryptoportfolio-worker-production` из `main` | Пробный период GCP (~до января 2027) | Платный VPS в декабре |
-| Telegram listener | GCP VM, контейнер `cryptoportfolio-listener-production` из того же образа, деплой из `main`. Render `crypto-telegram-feed` удалён 25.10 | $0 | Без изменений |
-| Ценовые триггеры | GCP VM, контейнер `cryptoportfolio-triggers-production` (§5a) с 22.10; `Check triggers` в cron-job.org выключен | $0 | Без изменений |
-| `update-prices` | GCP VM, контейнер триггеров зовёт `/api/cron/update-prices` в окне :00/:30 (§5b) с 24.10; задача в cron-job.org выключена | $0, будит БД раз в 30 мин | Без изменений |
-| Сигнал «пользователь смотрит» | Runtime Cache (на VM — память процесса сайта), `/api/worker/activity`, опрос worker 10 с при зрителях / 30 с в простое, listener 10 с / 60 с | $0; было ~1M вызовов/мес при опросе 10 с (лимит Hobby 1M) — 02.12 снижено | Без изменений |
-| Резервные копии | Ручная, на компьютере владельца (путь — в `docs/private/`) (20.10, до миграции) | $0 | Ежедневно с VM в R2/B2 (§8) |
+| Сайт + API | GCP VM, контейнер `cryptoportfolio-web` за Caddy `cryptoportfolio-proxy`, https://cryptoportfolio.duckdns.org (§5c). Vercel на паузе с 03.12, не используется | $0 | Платный VPS (§6), свой домен |
+| БД | Neon, проект `cryptoportfolio` (`aws-eu-central-1`), ветка `production` (0,25 CU) | Free или Launch — по §3 | $0–8/мес |
+| Exchange worker | GCP VM `cryptoportfolio-worker`, `europe-central2-a`, контейнер `cryptoportfolio-worker-production` | Пробный период GCP (~до января 2027) | Платный VPS |
+| Telegram listener | Та же VM, `cryptoportfolio-listener-production` | $0 | — |
+| Триггеры и `update-prices` | Та же VM, `cryptoportfolio-triggers-production` (§5) | $0, будит БД раз в 30 мин | — |
+| Сигнал «пользователь смотрит» | Память процесса сайта, `/api/worker/activity` внутри VM (`http://web:3000`) | $0 | — |
+| Резервные копии | Ручные, на компьютере владельца (путь — в `docs/private/`) | $0 | Ежедневно с VM в R2/B2 (§8) |
 
 Бюджет: ориентир $10–15/мес, потолок ~$20. Ожидаемо после всех шагов: VPS ~$5–12 +
-резервный VPS ~€4–5 (по желанию) + Neon $0–8.
+резервный VPS ~€4–5 (по желанию) + Neon $0–8 + домен ~$1/мес.
 
 ## 2. Где лежат секреты и настройки (только имена)
 
 | Место | Что там | Кто читает |
 | --- | --- | --- |
-| VM: `~/.config/cryptoportfolio/exchange-production.env` (600) | Production БД, `EXCHANGES_ENABLED`, пилот, keyring шифрования, fingerprint, IP, `EXCHANGE_WORKER_SIGNAL_SECRET`, `EXCHANGE_ACTIVITY_URL` (production), CoinGecko, `TELEGRAM_BOT_TOKEN` (уведомления по позициям), `DEMO_USER_ID` | Контейнер `cryptoportfolio-worker-production` |
-| VM: `~/.config/cryptoportfolio/web.env` (600) | Все переменные сайта (бывший Vercel Production, §5c п. 5) + `AUTH_URL`, `AUTH_TRUST_HOST=true` | Контейнер `cryptoportfolio-web` |
-| GitHub → переменная репозитория `WEB_APP_URL` | Публичный адрес сайта, вшивается в образ при сборке | Job `web-image` |
+| VM: `~/.config/cryptoportfolio/web.env` (600) | Все переменные сайта (список — INFRASTRUCTURE.md §6a), `AUTH_URL`, `AUTH_TRUST_HOST=true` | `cryptoportfolio-web` |
+| VM: `~/.config/cryptoportfolio/exchange-production.env` (600) | Production БД, `EXCHANGES_ENABLED`, пилот, keyring шифрования, fingerprint, IP, `EXCHANGE_WORKER_SIGNAL_SECRET`, `EXCHANGE_ACTIVITY_URL`, `NEXT_PUBLIC_APP_URL` (ссылки в сообщениях), CoinGecko, `TELEGRAM_BOT_TOKEN`, `DEMO_USER_ID` | `cryptoportfolio-worker-production` |
+| VM: `~/.config/cryptoportfolio/telegram-feed.env` (600) | `DATABASE_URL`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_USER_SESSION`, `EXCHANGE_ACTIVITY_URL`, `EXCHANGE_WORKER_SIGNAL_SECRET` | `cryptoportfolio-listener-production` |
+| VM: `~/.config/cryptoportfolio/price-triggers.env` (600) | `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, CoinGecko, `EXCHANGE_ACTIVITY_URL`, `EXCHANGE_WORKER_SIGNAL_SECRET`, `NEXT_PUBLIC_APP_URL`, `CRON_SECRET`, `DEMO_USER_ID`, `UPDATE_PRICES_LOCAL=1` с ключами кошельков | `cryptoportfolio-triggers-production` |
 | VM: `/etc/cryptoportfolio-worker-deploy.conf` (root, 600) | `branch=main`, state `/var/lib/cryptoportfolio-worker-production-deploy`, env-файл, имя контейнера | Root-скрипт деплоя |
-| VM: `~/.config/cryptoportfolio/telegram-feed.env` (600) | `DATABASE_URL`, `TELEGRAM_API_ID`, `TELEGRAM_API_HASH`, `TELEGRAM_USER_SESSION`, `EXCHANGE_ACTIVITY_URL`, `EXCHANGE_WORKER_SIGNAL_SECRET` (значения без кавычек) | Контейнер `cryptoportfolio-listener-production` |
-| VM: `~/.config/cryptoportfolio/price-triggers.env` (600) | `DATABASE_URL`, `TELEGRAM_BOT_TOKEN`, `COINGECKO_API_KEY` (и `COINGECKO_BASE_URL`, если есть), `EXCHANGE_ACTIVITY_URL`, `EXCHANGE_WORKER_SIGNAL_SECRET`, `CRON_SECRET` (как в Vercel), `DEMO_USER_ID` | Контейнер `cryptoportfolio-triggers-production` |
-| GitHub → Environment `worker-preview` | SSH-ключ деплоя, known_hosts, `WORKER_HOST`, `WORKER_USER` для этой VM; с 20.10 используется для деплоя из `main` (`worker-production` не нужен, пока VM одна) | GitHub Actions |
-| Neon | Строки подключения веток | — |
+| GitHub → Environment `worker-preview` | SSH-ключ деплоя, known_hosts, `WORKER_HOST`, `WORKER_USER` | GitHub Actions |
+| GitHub → переменная репозитория `WEB_APP_URL` | Публичный адрес сайта, вшивается в образ | Job `web-image` |
+| BotFather → бот → Login Widget | Client Secret (`AUTH_TELEGRAM_SECRET`), Trusted Origin и redirect сайта | Вход через Telegram |
+| DuckDNS (вход через GitHub) | A-запись `cryptoportfolio` → IP VM | DNS |
 
-Правила: keyring шифрования (`EXCHANGE_ENCRYPTION_KEYS`) у сайта и worker одного окружения
-одинаковый и никогда не хранится в БД; старые версии ключа не удалять, пока ими что-то
-зашифровано. Секрет сигнала одинаковый в `web.env` и в env worker. Ротация секрета сигнала:
-новый в `web.env` и в env worker → пересоздать контейнеры (см. §6.4).
+Значения в env-файлах — без кавычек (Docker `--env-file` их не снимает). Env читается только при создании
+контейнера: после правки — пересоздать (§5). Keyring шифрования (`EXCHANGE_ENCRYPTION_KEYS`) у сайта и worker
+одинаковый и никогда не хранится в БД; старые версии ключа не удалять, пока ими что-то зашифровано. Секрет
+сигнала одинаковый в `web.env` и env worker; ротация — новый в обоих файлах и пересоздать контейнеры.
+Новый пилотный пользователь или `DEMO_USER_ID` — во все env, где переменная есть.
 
-## 3. Neon: возврат на Free 1 ноября
+## 3. Neon: Free или Launch
 
-Решение принимается по замерам, а не заранее.
+Решение — по замерам: Neon → проект → **Monitoring** за 3–7 дней. Ориентир для Free: ≤ 2–2,5 CU·ч/сутки
+на весь проект (лимит 100 CU·ч/месяц) и egress заметно меньше 5 ГБ/месяц; тогда Billing → Change plan → Free
+(≤ 10 веток и ≤ 1 ГБ хранения на проект). Иначе — Launch с 0,25 CU и уведомлением о тратах ($3–8/мес).
+Тариф действует на всю организацию; перенос проекта Launch → Free-организация Neon не разрешает.
 
-1. После 28.10 открыть Neon → проект → **Monitoring** за последние 3–7 дней: CU·ч в сутки и
-   network transfer. Ориентир для Free: в среднем ≤ 2–2,5 CU·ч/сутки на весь проект
-   (лимит 100 CU·ч/месяц) и egress заметно меньше 5 ГБ/месяц.
-2. Если укладываемся: Billing → **Change plan** → Free. Перед этим убедиться, что в
-   организации ≤ 10 веток на проект и хранение ≤ 1 ГБ на проект.
-3. Если не укладываемся: остаться на Launch, оставить compute 0,25 CU и уведомление о тратах;
-   ожидаемо $3–8/мес.
-4. Второй проект организации на Launch тоже тарифицируется. До решения — ограничить его
-   compute 0,25 CU и оставить засыпание.
+## 4. Миграции схемы production
 
-**Разделение организаций**, если Launch нужен надолго, а второй проект должен остаться
-бесплатным: создать новую организацию на Launch, перенести туда `cryptoportfolio` (Settings →
-General → Transfer project; строки подключения не меняются; перед переносом снять интеграции
-проекта), старую организацию перевести на Free. Обратный перенос Launch → Free Neon не
-разрешает: тариф целевой организации должен быть не ниже исходной.
+Только добавление, никаких `DROP`/`ALTER` существующих таблиц и `prisma migrate reset`:
 
-## 4. Выпуск бирж в production (этап C) — выполнен 20.10.2026
+1. Резервная копия: `pg_dump --format=custom` в контейнере `postgres:16-alpine` по `DIRECT_URL`, проверка
+   восстановлением во временный PostgreSQL и сверкой числа строк.
+2. `npx prisma migrate diff --from-url <DIRECT_URL> --to-schema-datamodel prisma/schema.prisma --script` — ровно
+   SQL из файла `prisma/<имя>.sql`.
+3. `BEGIN; <файл> COMMIT;` через `prisma db execute --url <DIRECT_URL>` (кроме `ALTER TYPE … ADD VALUE` — сам
+   по себе), повторный diff с `--exit-code` = 0.
+4. Пуш в `main` — **после** миграции: сайт и worker читают новые колонки сразу.
 
-Как было сделано фактически (пригодится для повторения на новой БД/VM):
+Применены (файлы в `prisma/`): `exchange-transfers.sql` 22.10, `holding-series.sql` 23.10, `transfers-from.sql`
+25.10, `position-alerts.sql` 27.10, `ton-network.sql` и `closed-trades.sql` 29.10, `closed-trade-excluded.sql`
+30.10. В production есть резервная таблица `PortfolioCapitalSnapshot_backup_…` (23.10) — не трогать.
 
-- Резервная копия: `pg_dump --format=custom` в контейнере `postgres:16-alpine` по `DIRECT_URL`,
-  проверка восстановлением во временный PostgreSQL и сверкой числа строк.
-- Схема: `prisma migrate diff --from-url <production DIRECT_URL> --to-schema-datamodel
-  prisma/schema.prisma --script` → проверить, что только `CREATE` (никаких `DROP`/`ALTER`
-  существующих таблиц) → обернуть в `BEGIN; … COMMIT;` → `prisma db execute`. Повторный diff
-  с `--exit-code` = 0. Это точнее, чем `scripts/upgrade-exchanges.ts`.
-- Vercel Production: 7 переменных `EXCHANGE*` с **новым** keyring (тестовый не переносился);
-  значения добавлялись через stdin `vercel env add`, не печатались.
-- VM: production env-файл и `/etc/cryptoportfolio-worker-deploy.conf`; тестовый контейнер
-  остановлен с `--restart=no`. Workflow: деплой только из `main`, environment `worker-preview`.
-- Грабли: при копировании env из PowerShell в файл попала строка приглашения — Docker
-  `--env-file` отказался его читать; в `--env-file` значения **без кавычек** (JSON keyring тоже);
-  упавший коммит помечается в `<state>/failed` — удалить метку перед повтором деплоя.
-- Ключи бирж подключены заново в интерфейсе production (IP whitelist не менялся).
+**Демо-аккаунт** (`/demo`): данные создаёт `scripts/demo-seed.ts --yes` (только записи
+`demo@cryptoportfolio.demo`), печатает `DEMO_USER_ID` — его нужно добавить в `web.env`, `exchange-production.env`
+и `price-triggers.env` сразу, иначе `update-prices` синхронизирует демо-адреса с блокчейном и сотрёт балансы.
+TON: без `TONAPI_KEY` ~1 запрос/с; ключ при нехватке — в `web.env` и `price-triggers.env`.
 
+## 5. Контейнеры на VM: деплой, логи, восстановление
 
-## 4a. Депозиты и выводы бирж (Т1): миграция `ExchangeTransfer` — применена 22.10.2026
-
-Резервная копия перед ней: `<локальная папка бэкапов>/prod-before-transfers-20261022-1824.dump`
-(восстановлена во временный PostgreSQL, число строк всех 26 таблиц совпало).
-
-
-Что меняется в БД (только добавление, `prisma/exchange-transfers.sql`):
-таблица `ExchangeTransfer` и две nullable-колонки `ExchangeConnection.transfersAt`,
-`transfersError`. Новый код читает эти колонки, поэтому **миграция идёт до пуша в `main`**,
-иначе сайт и worker упадут на запросах к подключениям. Порядок:
-
-1. Резервная копия production и проверка восстановления (как в §4).
-2. Проверить, что diff только добавляет: `npx prisma migrate diff --from-url <DIRECT_URL>
-   --to-schema-datamodel prisma/schema.prisma --script` — ровно SQL из `prisma/exchange-transfers.sql`.
-3. Применить в транзакции: `BEGIN; <prisma/exchange-transfers.sql> COMMIT;` через `prisma db execute --url <DIRECT_URL>`.
-4. Повторный diff с `--exit-code` = 0.
-5. Пуш в `main` (перед ним снять логи listener и триггеров).
-
-Как работает: worker после успешной синхронизации подключения читает историю не чаще раза в
-30 минут (первый раз за год, где биржа отказывает — за 90 дней, §4c; потом с отступом в сутки), пишет только новые или изменившиеся
-операции. Поддержаны Binance, Bybit, OKX, Gate, Hyperliquid; Aster, BingX, Bitget — позже. Если
-у ключа нет права на историю, код ошибки пишется в `transfersError`, синхронизация балансов не
-страдает. Откат: вернуть предыдущий коммит; таблицу и колонки не удалять (аддитивные).
-
-## 4b. Лидеры роста/падения: таблицы снимков — применена 23.10.2026
-
-Резервная копия перед ней: `<локальная папка бэкапов>/prod-before-holdings-20261023-1557.dump` (восстановлена во временный
-PostgreSQL, число строк всех 27 таблиц совпало).
-
-Только добавление (`prisma/holding-series.sql`): `TokenHoldingSeries` (строка на пользователя) и
-`TokenPriceSeries` (одна строка `global`). Порядок как в §4a: резервная копия с проверкой
-восстановления → diff с production ровно равен файлу → `BEGIN; … COMMIT;` через `prisma db execute`
-→ повторный diff `--exit-code` = 0 → пуш в `main`. Без таблиц сайт не падает: шаг 5 `update-prices`
-пишет ошибку в лог, лидеры показывают прежний расчёт (поэтому миграция шла до пуша в `main`).
-
-Проверка после первого окна: в логе `update-prices` `holdingSnapshots` > 0; предупреждения
-`[holdings] … differ from the market 24h change` означают расхождение с CoinGecko/тикером больше 2 п.п.
-у позиций, не менявшихся сутки. Откат: вернуть коммит, таблицы не удалять.
-
-## 4c. История переводов бирж за год — применена 25.10.2026
-
-Резервная копия: `<локальная папка бэкапов>/prod-before-transfers-from-20261025-2327.dump` (восстановлена, число строк всех 28 таблиц совпало).
-Только добавление (`prisma/transfers-from.sql`): `ExchangeConnection.transfersFrom` — докуда прочитана история.
-Порядок как в §4b, колонка добавлена до пуша в `main` (worker читает подключение целиком). После деплоя каждое
-подключение один раз читает переводы за 365 дней; если биржа отказывает, — за 90 дней (`lib/exchanges/transfer-store.ts`).
-
-## 4d. Уведомления по позициям — применена 27.10.2026
-
-Резервная копия: `<локальная папка бэкапов>/prod-before-position-alerts-20261027-2156.dump` (восстановлена, число строк
-всех 29 таблиц совпало, кроме записей, появившихся после дампа). Только добавление (`prisma/position-alerts.sql`):
-`User.positionAlerts`, `NotificationLog.kind`, `NotificationLog.details`. После неё diff с production содержит только
-`DROP TABLE "PortfolioCapitalSnapshot_backup_…"` — резервная таблица чистки капитала 23.10, её не трогать.
-Worker отправляет сообщения сам: `TELEGRAM_BOT_TOKEN` добавлен в `exchange-production.env` 27.10.
-
-## 4e. Демо-аккаунт (28.10)
-
-Общий аккаунт «только просмотр» (`/demo` → вход одним кликом). Данные создаёт `scripts/demo-seed.ts --yes`
-(идемпотентно, только записи демо-пользователя `demo@cryptoportfolio.demo`): два вымышленных кошелька с монетами
-по живым ценам, Binance/Bybit/OKX без ключей, триггеры, примеры уведомлений. Скрипт печатает `DEMO_USER_ID`;
-его нужно добавить **везде сразу**: Vercel (Production), `exchange-production.env`, `price-triggers.env`.
-Без него на VM `update-prices` попробует синхронизировать демо-адреса с блокчейном и сотрёт их балансы.
-Как работает: middleware отклоняет любые POST/PUT/PATCH/DELETE демо-аккаунта (`DEMO_READ_ONLY`), кошельки не
-ходят в блокчейн (`syncWallet`), транзакции — пример из `lib/demo/wallets.ts`, биржи читает
-`DemoExchangeAdapter` (цены — публичный `premiumIndex` Binance), историю капитала за 30 дней worker дорисовывает
-один раз вокруг первого снимка. Выключить демо: убрать `DEMO_USER_ID`.
-
-## 4f. Кошельки TON — применена 29.10.2026
-
-Только добавление (`prisma/ton-network.sql`): значение `TON` в enum `Network`. `ALTER TYPE … ADD VALUE` нельзя
-использовать в той же транзакции, поэтому файл выполняется сам по себе (`IF NOT EXISTS` — повтор безопасен).
-Порядок как в §4b: резервная копия → diff с production ровно равен файлу → `prisma db execute` → повторный diff
-`--exit-code` = 0 → пуш в `main`. Без значения сайт работает, но добавить TON-кошелёк нельзя (ошибка enum).
-Данные — TonAPI (`lib/services/tonapi.ts`): без ключа ~1 запрос/с; при нехватке добавить `TONAPI_KEY` (Bearer)
-в Vercel и `price-triggers.env` (окно `update-prices` синхронизирует кошельки). Нативная монета — Gram (GRAM,
-бывший Toncoin), id CoinGecko `the-open-network`, пара Binance `GRAMUSDT` (`TONUSDT` замерла на старой цене).
-
-## 4g. Статистика торговли — применена 29.10.2026
-
-Только добавление (`prisma/closed-trades.sql`): таблица `ClosedTrade` и колонка `ExchangeConnection.tradesAt`.
-Порядок как в §4b, **до пуша в `main`**: worker читает подключения целиком (`tradesAt`) и пишет сделки. После деплоя
-каждое подключение Bybit/Gate/BingX/KuCoin один раз читает историю закрытых позиций за 30 дней; BingX — по монетам из
-журнала доходов (медленно из-за лимита 1 запрос/с, один раз). Итог дня — `positionAlerts.dailySummary`, без миграции.
-
-**4g-2.** `prisma/closed-trade-excluded.sql` — колонка `ClosedTrade.excluded` (сделка вне статистики, например хедж).
-Только добавление, `IF NOT EXISTS`; применить **до пуша в `main`**: сайт и worker читают её сразу.
-
-## 5. Telegram listener: Render → VM (этап E1) — выполнен 20–21.10.2026
-
-Как устроено: listener — второй контейнер того же образа (`Dockerfile.exchanges`); скрипт
-деплоя `deploy/worker-update.sh` после запуска worker пересоздаёт его из
-`telegram-feed.env` (нет файла — listener пропускается; ошибка listener не откатывает
-worker; остановка плавная, до 20 с, чтобы он записал удержанные посты). Скрипт на VM —
-root-овый, после изменений в репозитории его нужно переустановить вручную:
+Все контейнеры поднимает root-скрипт `deploy/worker-update.sh` (установлен как
+`/usr/local/sbin/cryptoportfolio-worker-update`) из `main`: GitHub Actions по SSH и таймер раз в 2 минуты.
+Образ воркеров (`Dockerfile.exchanges`) собирается на VM только при изменении их кода; сайт тянется из GHCR.
+Контейнер, чьего env-файла нет, пропускается; ошибка listener/триггеров/сайта не откатывает worker.
+После изменения скрипта в репозитории его нужно переустановить вручную:
 
 ```bash
 sudo bash -c 'source /etc/cryptoportfolio-worker-deploy.conf; git --git-dir="$state/repo.git" show <SHA>:deploy/worker-update.sh > /tmp/w.new && bash -n /tmp/w.new && install -m 0755 /tmp/w.new /usr/local/sbin/cryptoportfolio-worker-update && rm /tmp/w.new'
 ```
 
-Запуск/перезапуск вручную: `sudo docker rm -f cryptoportfolio-listener-production && sudo /usr/local/sbin/cryptoportfolio-worker-update`
-(`docker rm -f` удаляет логи без копии — перед ним сохранить их вручную).
-Логи: скрипт (установлен на VM 23.10, коммит 406a1ec) перед пересозданием сохраняет логи worker, listener и
-триггеров в `/var/log/cryptoportfolio/<контейнер>-<UTC-время>.log`, по 20 последних на контейнер;
-смотреть `sudo ls -lt /var/log/cryptoportfolio | head`.
-Диск VM — 19 ГБ: скрипт после успешного деплоя оставляет текущий и предыдущий образ и чистит кэш
-сборки старше суток (22.10 диск заполнился и деплой упал с `ENOSPC`). Вручную:
-`sudo docker image prune -a -f && sudo docker builder prune -a -f`, затем удалить `<state>/failed`
-и запустить скрипт деплоя.
-Логи: `sudo docker logs --tail 30 cryptoportfolio-listener-production`; строка «posts are
-written at once while the feed is open…» означает, что сигнал настроен.
+- Пересоздать один контейнер (после правки env): `sudo docker rm -f <имя> && sudo /usr/local/sbin/cryptoportfolio-worker-update`.
+  Worker так не пересоздаётся — для него полный передеплой:
+  `sudo bash -c 'source /etc/cryptoportfolio-worker-deploy.conf; rm -f "$state/deployed"' && sudo /usr/local/sbin/cryptoportfolio-worker-update`.
+- Логи: `sudo docker logs --tail 50 <имя>`; перед пересозданием скрипт сохраняет их в
+  `/var/log/cryptoportfolio/<контейнер>-<UTC>.log` (20 последних на контейнер). `docker rm -f` вручную — без копии.
+- Упавший коммит: метки `<state>/failed` (worker) и `<state>/web-failed` (сайт) — удалить перед повтором.
+- Диск 19 ГБ: скрипт оставляет текущий и предыдущий образ и чистит кэш сборки старше суток. Если всё же
+  `ENOSPC`: `sudo docker image prune -a -f && sudo docker builder prune -a -f`, удалить `<state>/failed`, повторить.
 
-**Главное правило: одновременно может работать только один процесс с этой сессией.** Второй
-экземпляр (например, Render при возобновлении) даёт `AuthKeyDuplicatedError`, и Telegram
-аннулирует сессию. Лечение: остановить все копии, получить новую сессию на ПК
-(`npm run telegram:feed:auth -- --qr`, QR в Telegram → Устройства), подставить в
-`TELEGRAM_USER_SESSION` в `telegram-feed.env`, пересоздать контейнер.
+**Listener: одновременно только один процесс с сессией Telegram.** Второй экземпляр даёт
+`AuthKeyDuplicatedError`, и Telegram аннулирует сессию. Лечение: остановить все копии, на ПК
+`npm run telegram:feed:auth -- --qr`, новую сессию — в `TELEGRAM_USER_SESSION`, пересоздать контейнер.
+Строка «caught up @канал» в логе — пост подобран опросом каналов.
 
-Проверено 21.10: посты идут в ленту (~5 с при открытой ленте), новый канал подхватывается за минуту,
-строка «caught up @канал» в логе означает, что пост подобран опросом, а не обновлением Telegram.
+**Триггеры** (`scripts/price-trigger-worker.ts`): правила в памяти, читаются в окна :00/:30 и в течение минуты
+после правки на сайте; цены каждые 20 с с Binance, иначе Gate (сверка с CoinGecko ±3%), остальные — CoinGecko раз
+в 10 минут; в БД — только срабатывания и раз в окно последняя цена. В каждом окне :00/:30 тот же контейнер
+обновляет цены и балансы кошельков: с `UPDATE_PRICES_LOCAL=1` сам (лог `... here (UPDATE_PRICES_LOCAL)`), иначе
+вызовом `/api/cron/update-prices` сайта с `CRON_SECRET`. Проверка: `[triggers] wallet prices: wallets N, ...`.
 
-Сервис `crypto-telegram-feed` на Render удалён 25.10.
-
-## 5a. Ценовые триггеры: cron-job.org → VM (этап G) — выполнен 22.10.2026
-
-Как устроено: третий контейнер того же образа, `scripts/price-trigger-worker.ts`. Правила в памяти,
-читаются из БД в окна :00/:30 и в течение минуты после правки на сайте (метка в Runtime Cache,
-поле `triggersVersion` в `/api/worker/activity`). Цены каждые 20 с: Binance, если монеты там нет —
-Gate (пары USDT, сверка с CoinGecko ±3%, в тике запрашиваются только нужные пары); остальные —
-CoinGecko раз в 10 минут. Процентный триггер срабатывает сразу, как только изменение за выбранный
-период (1 мин – 24 ч, порог от 0,1%) достигло порога (скользящее окно), и после срабатывания меряет
-заново. В БД пишутся только срабатывания и раз в окно последняя цена. Контейнер стартует, только
-если есть `price-triggers.env`; ошибка контейнера не откатывает worker.
-
-Переключение (выполнено 22.10; так же — на новом VPS):
-
-1. Переустановить root-скрипт деплоя (команда в §5, `<SHA>` — коммит в `main`): в нём появился
-   запуск контейнера триггеров.
-2. Создать env-файл, не печатая значений (токен бота — из Vercel, вводится скрыто):
-   ```bash
-   cd ~/.config/cryptoportfolio && umask 077 && grep -E '^(DATABASE_URL|COINGECKO_API_KEY|COINGECKO_BASE_URL|EXCHANGE_ACTIVITY_URL|EXCHANGE_WORKER_SIGNAL_SECRET)=' exchange-production.env > price-triggers.env && read -rsp 'TELEGRAM_BOT_TOKEN: ' t && echo "TELEGRAM_BOT_TOKEN=$t" >> price-triggers.env && unset t && echo && cut -d= -f1 price-triggers.env
-   ```
-3. В cron-job.org **отключить** задачу `Check triggers` (иначе оповещения придут дважды).
-4. Запустить: `sudo /usr/local/sbin/cryptoportfolio-worker-update` (тот же коммит — стартует
-   только недостающий контейнер). Лог: `sudo docker logs --tail 20 cryptoportfolio-triggers-production`,
-   ожидается `started: N active, M coins, X on Binance, Y on Gate`.
-5. Проверка: процентный триггер с порогом 0,1% и периодом 1–5 мин на монету с Binance/Gate —
-   оповещение в Telegram, строка `[triggers] percent ... sent` в логе. Тестовый триггер удалить.
-
-Откат: `sudo docker rm -f cryptoportfolio-triggers-production`, удалить `price-triggers.env`,
-включить задачу в cron-job.org. Эндпоинт `/api/cron/check-triggers` остаётся рабочим.
-
-## 5b. `update-prices`: cron-job.org → VM (этап G, часть 2) — выполнен 24.10.2026
-
-Контейнер триггеров в каждом окне :00/:30 (кроме первого после старта) вызывает
-`POST /api/cron/update-prices` на сайте (адрес — из `EXCHANGE_ACTIVITY_URL`, секрет — `CRON_SECRET`)
-одновременно со своей работой с БД, поэтому база просыпается один раз за окно. Логика остаётся на
-Vercel: синхронизация кошельков старше 4 ч (до 10 за раз, бюджет 30 с), цены CoinGecko только для
-монет из кошельков и триггеров (топ-100 больше не обновляется — страница рынка делает это сама),
-в БД пишутся только изменившиеся цены и балансы, пачками. Без `CRON_SECRET` вызов выключен
-(в логе `CRON_SECRET not set`).
-
-Переключение:
-
-1. Добавить секрет (значение из Vercel → `CRON_SECRET`, вводится скрыто):
-   ```bash
-   cd ~/.config/cryptoportfolio && read -rsp 'CRON_SECRET: ' t && echo "CRON_SECRET=$t" >> price-triggers.env && unset t && echo && cut -d= -f1 price-triggers.env
-   ```
-2. Пересоздать контейнер (env читается только при создании):
-   `sudo docker rm -f cryptoportfolio-triggers-production && sudo /usr/local/sbin/cryptoportfolio-worker-update`.
-   В логе: `wallet prices are updated in every :00/:30 window`.
-3. Дождаться окна: строка `[triggers] wallet prices: wallets N, prices X/Y written, ...`.
-4. В cron-job.org выключить `update-prices`; через несколько дней удалить обе задачи.
-
-Откат: убрать строку `CRON_SECRET` из env, пересоздать контейнер, включить задачу в cron-job.org.
-
-**Работа на самой VM (17.11, лимит Vercel Hobby):** с `UPDATE_PRICES_LOCAL=1` контейнер выполняет
-обновление сам, без функции Vercel. Добавить ключи (значения из Vercel, вводятся скрыто; пустой ввод
-пропускает ключ) и пересоздать контейнер, как в п. 2:
-```bash
-cd ~/.config/cryptoportfolio && grep -E '^(EXCHANGES_ENABLED|EXCHANGES_PILOT_USER_IDS)=' exchange-production.env >> price-triggers.env && for k in ANKR_API_KEY ETHERSCAN_API_KEY HELIUS_API_KEY TONAPI_KEY ROBINHOOD_BLOCKSCOUT_API_KEY; do read -rsp "$k: " t; echo; [ -n "$t" ] && echo "$k=$t" >> price-triggers.env; done; unset t; echo UPDATE_PRICES_LOCAL=1 >> price-triggers.env && cut -d= -f1 price-triggers.env
-```
-В логе: `wallet prices are updated in every :00/:30 window here (UPDATE_PRICES_LOCAL)`. Откат: удалить
-строку `UPDATE_PRICES_LOCAL=1`, пересоздать контейнер.
-
-## 5c. Сайт: Vercel → VM (декабрь 2026)
+## 5c. Сайт на VM — выполнен 06.12.2026
 
 Причина: 03.12 Vercel Hobby поставил проект на паузу (Active CPU 7 ч из 4, вызовы 1M из 1M).
-Образ сайта `ghcr.io/ruslanzhadko/crypto-portfolio-app-web:<sha>` (`Dockerfile.web`, standalone) собирает
-GitHub Actions (job `web-image`, только если задана переменная репозитория `WEB_APP_URL`); скрипт деплоя
-на VM тянет его, запускает `cryptoportfolio-web` (алиас `web`, сеть `cryptoportfolio`, лимит 1 ГБ) и Caddy
-`cryptoportfolio-proxy` (80/443, сертификат Let's Encrypt для хоста из `NEXT_PUBLIC_APP_URL`). Новый
-контейнер сайта заменяет старый только после healthcheck; неудачный коммит помечается `web-failed`.
-Runtime Cache вне Vercel — память процесса (`@vercel/functions`), сигналы worker → сайт работают как раньше.
-Cron Vercel больше не нужны: цены и триггеры уже на VM (§5a, §5b).
+Адрес — **https://cryptoportfolio.duckdns.org** (DuckDNS, A-запись на IP VM; свой домен — позже).
 
-1. **Адрес (решение 06.12): поддомен DuckDNS**, позже — свой домен (~$10/год). duckdns.org → войти (GitHub/Google)
-   → создать `<имя>.duckdns.org` → в поле `current ip` вписать IP VM → update ip. IP VM статический, программа
-   обновления IP не нужна; при переезде на VPS (§6) здесь же меняется IP — адрес, вход Google/Telegram, webhook и
-   сессии остаются. Проверка: `nslookup <имя>.duckdns.org` возвращает IP VM. Не `sslip.io`: там адрес зависит от IP.
-   Переход на свой домен позже: новый `WEB_APP_URL` и адрес в `web.env`, шаг 8 заново.
-2. **Порты** (Cloud Shell):
-   `gcloud compute firewall-rules create cryptoportfolio-web --allow tcp:80,tcp:443,udp:443 --target-tags cryptoportfolio-web`
-   и `gcloud compute instances add-tags cryptoportfolio-worker --zone europe-central2-a --tags cryptoportfolio-web`.
-3. **GitHub:** Settings → Secrets and variables → Actions → Variables: `WEB_APP_URL=https://<адрес>`.
-   После первого push в `main` с этой переменной: Packages → `crypto-portfolio-app-web` → Package settings →
-   Change visibility → **Public** (в образе нет секретов; VM тянет его без логина).
-4. **Память VM:** `free -m`; если свободно меньше ~1,2 ГБ — swap 2 ГБ
-   (`sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile && echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab`).
-5. **Env сайта.** На своём ПК: `vercel env pull web.env --environment production`. Docker не снимает
-   кавычки и не должен видеть `VERCEL*` (иначе сайт грузит скрипты Vercel Analytics), поэтому:
-   `grep -v '^VERCEL' web.env | grep -v '^#' | sed -E 's/^([A-Za-z0-9_]+)="(.*)"$/\1=\2/' > web.clean.env`.
-   Заменить/добавить: `NEXT_PUBLIC_APP_URL`, `NEXTAUTH_URL`, `AUTH_URL` = новый адрес, `AUTH_TRUST_HOST=true`.
-   Загрузить на VM (кнопка Upload в SSH-окне GCP) в `~/.config/cryptoportfolio/web.env`, `chmod 600`,
-   на ПК оба файла удалить.
-6. **Worker, listener, триггеры** ходят на сайт внутри VM: в `exchange-production.env`, `telegram-feed.env`,
-   `price-triggers.env` → `EXCHANGE_ACTIVITY_URL=http://web:3000/api/worker/activity`.
-7. **Скрипт деплоя** переустановить (команда из §5 с SHA коммита этого этапа), затем полный передеплой, чтобы
-   все контейнеры перечитали env и вошли в сеть:
+Как устроено: GitHub Actions (job `web-image`, нужна переменная репозитория `WEB_APP_URL`) собирает
+`Dockerfile.web` (Next standalone) в публичный `ghcr.io/ruslanzhadko/crypto-portfolio-app-web:<sha>`; скрипт
+деплоя тянет его и запускает `cryptoportfolio-web` (алиас `web`, сеть `cryptoportfolio`, лимит 1 ГБ) и Caddy
+`cryptoportfolio-proxy` (80/443, Let's Encrypt для хоста из `NEXT_PUBLIC_APP_URL`). Новый контейнер сайта
+заменяет старый только после healthcheck; неудачный коммит помечается `web-failed` и не повторяется таймером.
+Сигналы worker → сайт хранятся в памяти процесса сайта (`@vercel/functions` getCache без Vercel). Контейнеры
+ходят на сайт внутри VM: `EXCHANGE_ACTIVITY_URL=http://web:3000/api/worker/activity`; ссылки в сообщениях бота
+берутся из `NEXT_PUBLIC_APP_URL` в env worker и триггеров (внутренний адрес в сообщения не попадает).
+
+Поднять сайт на новой машине (часть §6):
+
+1. Порты 80/443: GCP — галочки Allow HTTP/HTTPS traffic у VM (если «fingerprint does not match» — обновить
+   страницу и сохранить сразу), у другого провайдера — его firewall.
+2. Скопировать со старой VM `~/.config/cryptoportfolio/web.env` (600). Секреты Vercel больше не источник:
+   `vercel env pull` отдаёт Sensitive-переменные как `[SENSITIVE]`.
+3. Установить скрипт деплоя и запустить полный передеплой:
    `sudo bash -c 'source /etc/cryptoportfolio-worker-deploy.conf; rm -f "$state/deployed"' && sudo /usr/local/sbin/cryptoportfolio-worker-update`.
    В выводе: `Website deployed: <sha>`, `Proxy started for <домен>`.
-8. **Внешние сервисы:** Google Cloud Console → OAuth client → добавить origin `https://<адрес>` и redirect
-   `https://<адрес>/api/auth/callback/google`; BotFather → бот → разрешённый домен/redirect для входа через
-   Telegram; после входа админом — «Установить webhook» в админке (берёт `NEXT_PUBLIC_APP_URL`).
-9. **Проверка:** `https://<адрес>/api/health?db=1` → `db: up`; вход; страница бирж обновляется;
-   `sudo docker logs --tail 50 cryptoportfolio-worker-production` без ошибок activity.
-10. **Vercel:** Settings → Git → Disconnect (иначе после сброса лимита он снова начнёт собирать `main`);
-    проект удалить, когда VM-версия поработает неделю.
+4. DuckDNS → новый IP; через минуту Caddy получит сертификат.
+5. Проверка: `/api/health?db=1` → `db: up`, вход по email и через Telegram, карточка webhook в админке без ошибки.
 
-Логи: `sudo docker logs cryptoportfolio-web`, `sudo docker logs cryptoportfolio-proxy` (выпуск сертификата).
-Откат на Vercel: только после сброса лимита или на Pro; вернуть `EXCHANGE_ACTIVITY_URL` и Git-подключение.
+Смена адреса (свой домен): `WEB_APP_URL` в GitHub (образ пересобрать), `NEXT_PUBLIC_APP_URL`/`NEXTAUTH_URL`/`AUTH_URL`
+в `web.env` и `NEXT_PUBLIC_APP_URL` в env worker и триггеров, BotFather → Login Widget (Trusted Origin
+`https://<домен>` и redirect `https://<домен>/api/auth/callback/telegram`), затем «Перерегистрировать» webhook
+в админке. Память: сайт ~0,2–0,5 ГБ; на GCP VM 06.12 свободно ~2,6 ГБ из 3,9.
+
+Логи: `sudo docker logs cryptoportfolio-web`, `sudo docker logs cryptoportfolio-proxy` (сертификат).
 
 ## 6. Переезд VM: GCP → платный VPS (этап E2, декабрь)
 
@@ -382,7 +206,7 @@ IP остаётся в whitelist до конца проверки.
 | Вариант | Стоимость | Плюсы | Минусы |
 | --- | --- | --- | --- |
 | Neon Launch без засыпания | ~$19+/мес за 0,25 CU | Ничего не переносить, PITR до 7 дней | Самый дорогой при круглосуточной работе |
-| PostgreSQL на VPS | $0 сверху (VPS уже есть) | Без лимитов compute/egress | Бэкапы, обновления, безопасность, TLS и пул соединений (PgBouncer) на вас; Vercel-функции ходят к БД через интернет |
+| PostgreSQL на VPS | $0 сверху (VPS уже есть) | Без лимитов compute/egress; сайт и БД на одной машине — запросы без сетевой задержки | Бэкапы, обновления и безопасность на вас |
 | Supabase Free / Pro | $0 (500 МБ, без бэкапов) / $25 | Всегда включена | Ещё один провайдер; лимиты Free |
 
 Порядок переноса (любой вариант):
@@ -392,7 +216,7 @@ IP остаётся в whitelist до конца проверки.
 2. Окно обслуживания: остановить worker и listener, отключить cron.
 3. `pg_dump --format=custom --no-owner` с `DIRECT_URL` (не pooler) → `pg_restore` в целевую БД.
 4. Сверить число строк ключевых таблиц и размер; выполнить `/api/health?db=1` против новой БД.
-5. Сменить `DATABASE_URL`/`DIRECT_URL` в Vercel (Production), env worker и listener;
+5. Сменить `DATABASE_URL`/`DIRECT_URL` в `web.env` и env worker, listener и триггеров;
    redeploy/пересоздать контейнеры.
 6. Проверить вход, кошельки, ленту, биржи (свежая синхронизация).
 7. Старую БД держать без изменений 1–2 недели как откат, потом удалить.
@@ -424,20 +248,12 @@ IP остаётся в whitelist до конца проверки.
 | Нестабильные e2e на `/en/exchanges` (гидратация #418), Bitget и «queued sync» — проходят при повторе | Нет ложных падений деплоя | Низкая |
 | Shield Mode через Aster API Wallet (`v3/positionRisk`) — не проверено, публичный RPC поддержан с 20.10 | Shield для приватных аккаунтов | Средняя, нужна реальная позиция |
 
-## 10. Календарь решений
+## 10. Календарь
 
 | Когда | Что |
 | --- | --- |
-| 20.10 | Этапы A–C выполнены: биржи в production, превью отключены |
-| 20–21.10 | Уборка тестового окружения выполнена; listener на VM |
-| 22.10 | Ценовые триггеры на VM, `Check triggers` в cron-job.org выключен; депозиты/выводы бирж (§4a) |
-| 23.10 | Таблицы лидеров роста (§4b) |
-| 24.10 | `update-prices` с VM (§5b), обе задачи cron-job.org выключены |
-| 25.10 | Render удалён; `PriceHistory` удалена; история переводов бирж за год (§4c) |
-| 27.10 | Уведомления по позициям (§4d) |
-| 28–31 октября | Снять графики Neon, решить Free/Launch |
-| 1 ноября | Смена тарифа Neon (если решено) |
-| Ноябрь | Уведомления по позициям (этап 1), затем живой канал |
-| 03.12 | Vercel Hobby на паузе; сайт переезжает на VM (§5c) |
-| Декабрь | Выбор провайдера, проба стран, переезд VM вместе с сайтом (§6), удаление ресурсов GCP |
-| Январь 2027 | Конец пробного периода GCP — к этому моменту на GCP ничего не должно работать |
+| 20.10–24.10 | Биржи в production, listener и триггеры на VM, cron-job.org и Render выключены |
+| 03.12 | Vercel Hobby на паузе (лимиты CPU и вызовов) |
+| 06.12 | Сайт на VM, https://cryptoportfolio.duckdns.org (§5c) |
+| Декабрь | Замер скорости сайта; бэкапы с VM (§8); выбор провайдера, проба стран, переезд VM вместе с сайтом (§6) |
+| До конца января 2027 | Конец пробного периода GCP — на GCP ничего не должно работать; удалить проект Vercel |

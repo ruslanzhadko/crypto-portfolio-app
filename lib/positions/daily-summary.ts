@@ -4,6 +4,7 @@ import { exchangesEnabled } from "@/lib/exchanges/config";
 import { sendTelegramHtml, TelegramError } from "@/lib/services/telegram";
 import { readPositionAlertSettings } from "./alert-settings";
 import { kyivDay, kyivDayStart } from "./trade-stats";
+import { workerSiteUrl } from "./view-refresh";
 
 /**
  * Daily summary in Telegram (docs/TRADING_STATS.md §3): right after midnight in Kyiv, the closed
@@ -63,14 +64,10 @@ export function formatDailySummary(day: string, trades: SummaryTrade[], statsUrl
   return lines.join("\n");
 }
 
-/** Site link for the message: the worker knows the site through its activity signal URL. */
+/** Site link for the message (public address only, see workerSiteUrl). */
 function statsUrl(env: NodeJS.ProcessEnv = process.env): string | null {
-  try {
-    const origin = new URL(env.EXCHANGE_ACTIVITY_URL ?? "").origin;
-    return `${origin}/ru/positions?tab=stats`;
-  } catch {
-    return null;
-  }
+  const site = workerSiteUrl(env);
+  return site ? `${site}/ru/positions?tab=stats` : null;
 }
 
 /** Sends yesterday's summary to every user who turned it on; returns how many were sent or logged. */

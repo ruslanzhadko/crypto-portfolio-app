@@ -1,11 +1,11 @@
 # Инфраструктура, бюджет и план развития
 
-Обновлено 26 октября 2026 года. Биржевая часть описана в
+Обновлено 6 декабря 2026 года. Биржевая часть описана в
 [EXCHANGES.md](EXCHANGES.md) и [EXCHANGES_HANDOFF.md](EXCHANGES_HANDOFF.md).
 Пошаговые инструкции переносов (Neon Free/Launch, выпуск в production, listener, VM, БД,
 бэкапы) и резерв оптимизаций — в [MIGRATIONS.md](MIGRATIONS.md).
 
-Бюджет на всю инфраструктуру (БД, хостинг worker, API): **ориентир $10–15 в месяц,
+Бюджет на всю инфраструктуру (БД, VM с сайтом и worker, API): **ориентир $10–15 в месяц,
 потолок около $20**. Цель — не урезать функциональность и частоту обновлений, а
 перестать платить за то, что база бодрствует без пользы.
 
@@ -13,45 +13,41 @@
 
 Решения владельца:
 
-- Neon Launch оплачен **до конца октября**; с 1 ноября — Free, если расход укладывается в лимит
-  (решение по графикам 28–31.10, MIGRATIONS.md §3).
+- **Сайт на своей VM, не на Vercel** (06.12, после паузы Hobby из-за лимитов): адрес
+  https://cryptoportfolio.duckdns.org, свой домен — позже. Neon Free или Launch — по графикам (MIGRATIONS.md §3).
 - **Одна база — production.** Биржи видны только пилоту `EXCHANGES_PILOT_USER_IDS` (владелец + 1);
   остальные пользователи работают с кошельками. Тесты — только на одноразовом PostgreSQL в Docker.
 - VPS: Варшава или Украина — по пробе `scripts/exchange-geo-probe.mjs` и ценам, до конца пробного
-  периода GCP (~январь 2027).
+  периода GCP (~январь 2027); переезжает вся VM вместе с сайтом (MIGRATIONS.md §6).
 - Уведомления по позициям — решения 25.10 в [POSITION_ALERTS.md](POSITION_ALERTS.md).
 - Хранение (25.10): посты ленты — 30 дней, `PriceHistory` удалена (§6).
 
 | # | Этап | Состояние |
 | --- | --- | --- |
 | A–C | Neon Launch 0,25 CU, режимы worker «активный / простой» (§3.1), биржи в production | Сделано 20.10 |
-| D | Решение Neon Free / Launch | 28–31.10 |
-| E | Listener на VM (E1); платный VPS (E2) | E1 с 20.10, Render удалён 25.10; E2 — декабрь |
+| D | Решение Neon Free / Launch | По графикам (MIGRATIONS.md §3) |
+| E | Listener на VM (E1); платный VPS (E2) | E1 с 20.10; E2 — декабрь–январь |
 | F | Живой канал на странице (§3.4) | После уведомлений по позициям |
 | G | Триггеры и `update-prices` на VM, cron-job.org выключен | Сделано 22–24.10 |
+| H | Сайт с Vercel на VM (Caddy, DuckDNS) | Сделано 06.12 |
 
-### Состояние на 26.10.2026
+### Состояние на 06.12.2026
 
-- **03.12: сайт переезжает с Vercel на VM** (Hobby на паузе из-за лимитов): образ `Dockerfile.web` из Actions,
-  контейнер `cryptoportfolio-web` + Caddy, шаги владельца — MIGRATIONS.md §5c.
-
-- **VM (GCP):** три контейнера одного образа (`Dockerfile.exchanges`), все из `main` через GitHub Actions:
-  worker `cryptoportfolio-worker-production`, listener `cryptoportfolio-listener-production`, триггеры
-  `cryptoportfolio-triggers-production`. Скрипт деплоя перед пересозданием архивирует логи в
-  `/var/log/cryptoportfolio`; коммиты только сайта VM не пересобирает. Новый пилотный пользователь:
-  `User.id` через запятую в `web.env` сайта **и** в env-файл worker на VM, затем пересоздать контейнеры.
-- **Фон без cron-job.org:** триггеры на VM (правила в памяти, цены Binance → Gate раз в 20 с, иначе
-  CoinGecko раз в 10 мин; MIGRATIONS.md §5a); тот же контейнер в окне :00/:30 обновляет цены кошельков:
-  с `UPDATE_PRICES_LOCAL=1` сам (нужны ключи кошельков и цен сайта в `price-triggers.env`), иначе через
-  `/api/cron/update-prices` на Vercel (§5b) — синхронизация кошельков, цены, снимки капитала, лидеры роста
-  (`TokenPriceSeries`/`TokenHoldingSeries`, §4b). Проверено по БД 25.10. Задачи в cron-job.org выключены.
+- **VM (GCP), всё из `main` через GitHub Actions:** сайт `cryptoportfolio-web` (образ `Dockerfile.web` из GHCR) за
+  Caddy `cryptoportfolio-proxy` (HTTPS); worker, listener и триггеры — один образ `Dockerfile.exchanges`, собирается
+  на VM только при изменении их кода. Общая Docker-сеть: контейнеры ходят на сайт по `http://web:3000`.
+  Деплой, логи, восстановление — MIGRATIONS.md §5 и §5c. Новый пилотный пользователь: `User.id` через запятую в
+  `web.env` **и** в env worker, затем пересоздать контейнеры.
+- **Фон без внешних cron:** триггеры на VM (правила в памяти, цены Binance → Gate раз в 20 с, иначе CoinGecko раз
+  в 10 мин); тот же контейнер в окне :00/:30 обновляет цены и балансы кошельков, снимки капитала, лидеры роста
+  (`TokenPriceSeries`/`TokenHoldingSeries`). Vercel Cron и cron-job.org не используются.
 - **Neon:** ветка `production` 0,25–0,5 CU, база 83 МБ после удаления `PriceHistory` (25.10).
 - **Биржи:** Binance, Bybit, Gate, OKX, Hyperliquid, Aster (Main EVM и Binance Wallet, Shield Mode).
   Binance и Gate в PARTIAL из-за пыли без цены. Перевод кошелёк → биржа не считается дважды: worker видит
   вероятный депозит и просит сайт синхронизировать кошельки (`lib/exchanges/deposit-watch.ts`).
 - **Депозиты и выводы бирж** (`ExchangeTransfer`): Binance, Bybit, OKX, Hyperliquid, Aster (POST
   `v3/aster/deposit-withdraw-history`), BingX, Bitget (Classic и UTA); история за год
-  (`transfersFrom`, MIGRATIONS.md §4c), дальше — новое раз в 30 минут. Gate — право Wallet read-only у ключа
+  (`transfersFrom`), дальше — новое раз в 30 минут. Gate — право Wallet read-only у ключа
   включено 27.10, появление переводов Gate ещё не проверено. Aster, BingX и Bitget написаны по документации, на живых ключах не проверены.
   Gate Earn: Simple Earn (`uni/lends`) входит в спотовый счёт строками `gate:earn:*`, нужно право Earn read;
   без него Earn пропускается.
@@ -72,31 +68,32 @@
   внутренний ETH из Etherscan, `attachNativeLegs` в `lib/services/ankr.ts`); gasless-свапы Solana (Jupiter
   Ultra) — одна строка (`lib/services/solana-relayed-swaps.ts`); fills Hyperliquid — тип «Сделка» с
   направлением и PnL. Сети только из переводов бирж (Plasma, Tron, Aptos…) — с названием и логотипом.
-- **Интерфейс:** плашка капитала в шапке (капитал, изменение за 24 ч, PnL позиций; без `auth()`, Runtime
-  Cache); красная точка у «Алертов» по сигналу контейнера триггеров (`/api/alerts/latest` без БД);
+- **Интерфейс:** плашка капитала в шапке (капитал, изменение за 24 ч, PnL позиций; без `auth()`, кэш в
+  памяти сайта); красная точка у «Алертов» по сигналу контейнера триггеров (`/api/alerts/latest` без БД);
   страница «Что нового» `/changelog` (правила — `CLAUDE.md`); строка монеты открывает её на бирже или
   страницу токена.
 - **Лента:** listener опрашивает каналы раз в 10 с, пока лента открыта (`feedUntil` в
   `/api/worker/activity`), иначе раз в окно :00/:30; задержка ~5 с при открытой ленте.
-- Превью Vercel отключены, push в `develop` только прогоняет проверки. IP VM, пути бэкапов и id пилота —
-  только в `docs/private/` (не в git).
+- Push в `develop` только прогоняет проверки, `main` — проверки и деплой на VM. IP VM, пути бэкапов и id
+  пилота — только в `docs/private/` (не в git).
 
 ### Ближайшие шаги
 
 Владелец:
 
-1. 28–31.10 — графики Neon (CU·ч и transfer) и решение Free/Launch (MIGRATIONS.md §3). На 27.10 в
-   Billing $3,32 с начала Launch (19.10), уведомление о тратах на $14.
-
-Сделано 27.10: ключ Gate получил Wallet и Earn read-only, свап ZC → ETH на сайте виден как свап,
-задачи cron-job.org выключены.
+1. Vercel → Settings → Git → Disconnect; проект удалить, когда сайт на VM поработает неделю.
+2. DuckDNS — пересоздать токен (был на скриншоте); позже — купить свой домен (MIGRATIONS.md §5c).
+3. Neon — по графикам решить Free/Launch и записать решение здесь (MIGRATIONS.md §3).
+4. Декабрь: выбрать VPS (проба стран), переезд всей VM (MIGRATIONS.md §6).
 
 Разработка, по порядку:
 
+0. **После переезда сайта:** замерить время ответа дашборда (задержка VM → Neon ~10–20 мс на запрос против ~1 мс
+   с Vercel, §5); ежедневные бэкапы с VM в R2/B2 (MIGRATIONS.md §8) — на Neon Free история только 6 ч.
 1. **Уведомления по позициям, этап 1** ([POSITION_ALERTS.md](POSITION_ALERTS.md)): выпущено 27.10, точный итог
    закрытия для Binance/Bybit/BingX/Aster API — 28.10; дальше — Gate/OKX/Bitget/Hyperliquid и замер веса запросов.
 1a. **Уведомления о переводах** ([POSITION_ALERTS.md](POSITION_ALERTS.md) §6): биржи (раз в 2 минуты) и кошельки
-   (раз в 30 минут) — 27.11 на VM; переключатель на сайте — после деплоя Vercel. Сводка баланса в канал — §7 там же.
+   (раз в 30 минут) — 27.11. Сводка баланса в канал — §7 там же.
 2. **Изменение капитала без вводов и выводов** (этап 2 переводов): рядом с «Изменением стоимости» —
    результат за период без внешних вводов и выводов.
 2a. **Статистика торговли** ([TRADING_STATS.md](TRADING_STATS.md)): этапы 1–2 сделаны 29.10; дальше — итог недели,
@@ -153,11 +150,10 @@ VPS: background service ── REST/WebSocket ──► биржи, Telegram, ц
 
 **Реализовано 20.10.2026**, работает в production:
 
-- Сигнал: API бирж/дашборда/кошельков отмечают пользователя в Vercel Runtime Cache
+- Сигнал: API бирж/дашборда/кошельков отмечают пользователя в кэше сайта (`getCache`; без Vercel — память процесса)
   (`lib/exchanges/activity.ts`, не чаще раза в минуту, срок 10 минут). Worker читает
-  (раз в 10 с при зрителях, иначе раз в 30 с; middleware на `/api/worker/*` не запускается) `GET /api/worker/activity` (Bearer `EXCHANGE_WORKER_SIGNAL_SECRET`, для защищённого
-  Preview — `EXCHANGE_ACTIVITY_BYPASS`). Входящие порты на VM не нужны. Первоначальный
-  вариант с HMAC-push через Cloudflare Tunnel отложен до живого канала (§3.4).
+  (раз в 10 с при зрителях, иначе раз в 30 с; middleware на `/api/worker/*` не запускается) `GET /api/worker/activity`
+  (Bearer `EXCHANGE_WORKER_SIGNAL_SECRET`) — с 06.12 внутри VM, `http://web:3000`.
 - Появившемуся зрителю задания переносятся на «сейчас» (кроме заданий в backoff).
 - В простое — одно окно в :00/:30: heartbeat с долгим сроком, обслуживание, все задания,
   снимки капитала, затем `prisma.$disconnect()`. Между окнами — 0 SQL-запросов (замер на
@@ -175,9 +171,9 @@ VPS: background service ── REST/WebSocket ──► биржи, Telegram, ц
 
 - **Ценовые триггеры (сделано 22.10):** контейнер на VM, правила в памяти (перечитываются в окне
   и в течение минуты после правки), цены каждые 20 с без БД; в БД — только срабатывания и раз в
-  окно последняя цена. Подробно — MIGRATIONS.md §5a.
-- **`update-prices` / синхронизация кошельков (сделано 24.10):** тот же контейнер зовёт сайт в окне
-  :00/:30 (MIGRATIONS.md §5b).
+  окно последняя цена. Подробно — MIGRATIONS.md §5.
+- **`update-prices` / синхронизация кошельков (сделано 24.10, на самой VM с 17.11):** тот же контейнер в окне
+  :00/:30 (MIGRATIONS.md §5).
 - **Telegram listener (сделано 21.10):** посты копятся в памяти и пишутся пачкой в окне
   :00/:30; пока кто-то читает ленту (`feedUntil` из `/api/worker/activity`: опрос раз в 10 с при открытой ленте, иначе раз в минуту) —
   сразу. Без настроенного сигнала пишет каждый пост сразу. При остановке контейнера
@@ -196,7 +192,7 @@ Hyperliquid `userEvents`) — позже, если опроса не хвати�
 Требование: пока пользователь смотрит позиции, цены, триггеры или ленту — данные должны
 обновляться как можно быстрее; в фоне допустимо раз в 30–60 минут.
 
-Если просто чаще опрашивать Vercel → Neon, растут egress и нагрузка, а быстрее 5–15 секунд
+Если просто чаще опрашивать сайт → Neon, растут egress и нагрузка, а быстрее 5–15 секунд
 это всё равно не станет. Поэтому живые данные идут **напрямую с VPS в браузер, минуя БД**:
 
 ```text
@@ -359,16 +355,15 @@ ORDER BY pg_total_relation_size(relid) DESC;
 
 ## 6a. Переменные окружения сайта
 
-С 12.2026 — файл `~/.config/cryptoportfolio/web.env` на VM (MIGRATIONS.md §5c), до этого — Vercel Production
-(проект `crypto-portfolio-app`, Hobby). Имена проверены `vercel env ls` 21.10.2026 (значения не читались):
-
-| Окружение | Переменные |
-| --- | --- |
-| Production | `DATABASE_URL`, `DIRECT_URL`, `NEXT_PUBLIC_APP_URL`, `NEXTAUTH_URL`, `NEXTAUTH_SECRET`, `AUTH_SECRET`, `AUTH_TRUST_HOST`, `AUTH_TELEGRAM_ID`, `AUTH_TELEGRAM_SECRET`, `MORALIS_API_KEY`, `ANKR_API_KEY`, `HELIUS_API_KEY`, `SOLANA_RPC_URL`, `ETHERSCAN_API_KEY`, `ROBINHOOD_BLOCKSCOUT_API_KEY`, `COINGECKO_API_KEY`, `COINGECKO_BASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ADMIN_EMAIL`, `CRON_SECRET`; биржи: `EXCHANGES_ENABLED`, `EXCHANGES_PILOT_USER_IDS`, `EXCHANGE_ENCRYPTION_KEYS`, `EXCHANGE_ENCRYPTION_KEY_VERSION`, `EXCHANGE_FINGERPRINT_KEY`, `EXCHANGE_WORKER_PUBLIC_IP`, `EXCHANGE_WORKER_SIGNAL_SECRET` |
-| Preview (общие) | Общие переменные без биржевых, без `NEXTAUTH_URL`, входа через Telegram, `ETHERSCAN_API_KEY` и Robinhood. **`DATABASE_URL`/`DIRECT_URL` в Preview, по всей видимости, ведут в production-БД** — превью отключены, на практике не используются; не включать их обратно без замены на временную ветку Neon |
-
-`CRON_SECRET` нужен: им контейнер триггеров вызывает `update-prices`. Preview больше не используется.
-Локальный `vercel.env` — старая копия Production.
+Файл `~/.config/cryptoportfolio/web.env` на VM (MIGRATIONS.md §2, §5c), имена на 06.12.2026:
+`DATABASE_URL`, `DIRECT_URL`, `NEXT_PUBLIC_APP_URL`, `NEXTAUTH_URL`, `AUTH_URL`, `NEXTAUTH_SECRET`, `AUTH_SECRET`,
+`AUTH_TRUST_HOST`, `AUTH_TELEGRAM_ID` (номер бота — часть токена до `:`), `AUTH_TELEGRAM_SECRET`, `MORALIS_API_KEY`,
+`ANKR_API_KEY`, `HELIUS_API_KEY`, `SOLANA_RPC_URL`, `ETHERSCAN_API_KEY`, `ROBINHOOD_BLOCKSCOUT_API_KEY`,
+`COINGECKO_API_KEY`, `COINGECKO_BASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `ADMIN_EMAIL`,
+`CRON_SECRET`, `DEMO_USER_ID`; биржи: `EXCHANGES_ENABLED`, `EXCHANGES_PILOT_USER_IDS`, `EXCHANGE_ENCRYPTION_KEYS`,
+`EXCHANGE_ENCRYPTION_KEY_VERSION`, `EXCHANGE_FINGERPRINT_KEY`, `EXCHANGE_WORKER_PUBLIC_IP`,
+`EXCHANGE_WORKER_SIGNAL_SECRET`. Переменные `VERCEL*` в файл не добавлять: с ними сайт грузит скрипты Vercel Analytics.
+Вход через Google не настроен (`AUTH_GOOGLE_ID`/`AUTH_GOOGLE_SECRET` нет). Локальный `vercel.env` — старая копия.
 
 ## 7. Уже сделано
 

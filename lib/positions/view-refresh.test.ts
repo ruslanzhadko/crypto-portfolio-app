@@ -124,4 +124,13 @@ describe("workerSiteUrl", () => {
     );
     expect(workerSiteUrl({} as never)).toBeNull();
   });
+  it("never links to the internal address the VM workers poll", () => {
+    expect(workerSiteUrl({ EXCHANGE_ACTIVITY_URL: "http://web:3000/api/worker/activity" } as never)).toBeNull();
+    expect(
+      workerSiteUrl({
+        NEXT_PUBLIC_APP_URL: "https://site.test",
+        EXCHANGE_ACTIVITY_URL: "http://web:3000/api/worker/activity",
+      } as never),
+    ).toBe("https://site.test");
+  });
 });

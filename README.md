@@ -19,8 +19,7 @@ Binance, Bybit, Gate, OKX, BingX, Bitget, Aster і Hyperliquid: read-only під
 ## Криптострічка з Telegram
 
 Розділ `/feed` читає публічні канали через окремий Telegram-акаунт.
-Постійний listener треба розгортати як worker на Railway, Render, Fly.io або VPS,
-а не як Vercel Function.
+Постійний listener працює окремим контейнером на VM (`docs/MIGRATIONS.md` §5).
 
 1. Створіть Telegram API credentials на `https://my.telegram.org`.
 2. Вкажіть `TELEGRAM_API_ID` та `TELEGRAM_API_HASH` локально.
@@ -51,8 +50,8 @@ Robinhood mainnet: chain ID `4663` (`0x1237`), нативна монета ETH,
 Без ключа використовується публічний API; опційний `ROBINHOOD_BLOCKSCOUT_API_KEY`
 вмикає Blockscout PRO API. У разі збою попередні баланси цієї мережі зберігаються.
 Публічний API може блокувати серверні запити (HTTP 403). Для production додайте
-ключ із [Blockscout Developer Portal](https://dev.blockscout.com) у змінні середовища
-Vercel як `ROBINHOOD_BLOCKSCOUT_API_KEY` та виконайте redeploy. Без доступного API
+ключ із [Blockscout Developer Portal](https://dev.blockscout.com) як `ROBINHOOD_BLOCKSCOUT_API_KEY`
+у `web.env` і `price-triggers.env` на VM та перестворіть контейнери. Без доступного API
 інтерфейс повідомляє, що дані Robinhood не оновлено.
 
 Історію Robinhood відкриває перемикач над транзакціями гаманця: нативні транзакції
@@ -68,8 +67,7 @@ HyperEVM — окрема EVM-мережа з chain ID `999`: нативний H
 [офіційний RPC](https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/hyperevm),
 ERC-20 контракти знаходяться через історію трансферів
 [Etherscan API V2](https://hyperevmscan.io/api) і перевіряються через `eth_call`.
-Для цього потрібен `ETHERSCAN_API_KEY` у Vercel Production Environment Variables
-і нове розгортання. Ключ створюється в [Etherscan](https://etherscan.io/myapikey);
+Для цього потрібен `ETHERSCAN_API_KEY` у `web.env` і `price-triggers.env` на VM. Ключ створюється в [Etherscan](https://etherscan.io/myapikey);
 у репозиторій його не додавати. Той самий API дає історію нативних і ERC-20 транзакцій, а на всіх
 EVM-мережах — внутрішні перекази: продаж токена за ETH через DEX показується свопом.
 Якщо API недоступний або ключ не заданий, попередні баланси HyperEVM зберігаються.
@@ -99,46 +97,23 @@ npm run cron:local          # лише для локального Postgres; р�
 щохвилинний розклад випадково не тримав production compute активним. Для
 свідомого запуску з Neon потрібно явно задати `ALLOW_REMOTE_CRON=true`.
 
-## Деплой на Vercel + Neon
+## Деплой (VM + Neon)
 
-1. **Neon Postgres.** Створи базу. У змінні Vercel додай:
-   - `DATABASE_URL` — **pooled** рядок (хост із `-pooler`, `?sslmode=require&pgbouncer=true`);
-   - `DIRECT_URL` — **direct** рядок (без `-pooler`), потрібен Prisma для міграцій.
-2. **Змінні середовища** (Project → Settings → Environment Variables) — повний перелік у `.env.example`:
-   `DATABASE_URL`, `DIRECT_URL`, `NEXTAUTH_SECRET`/`AUTH_SECRET`, `NEXTAUTH_URL`,
-   `CRON_SECRET`, `ANKR_API_KEY`, `HELIUS_API_KEY`, `SOLANA_RPC_URL`, `ETHERSCAN_API_KEY`,
-   `COINGECKO_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`, `NEXT_PUBLIC_APP_URL`.
-   `NEXTAUTH_URL` і `NEXT_PUBLIC_APP_URL` = `https://<your-app>.vercel.app`.
-3. **Білд.** `npm run build` = `prisma generate && next build`; `postinstall` теж генерує клієнт.
-4. **Перевірка.** `GET /api/health?db=1` перевіряє доступність БД. Для частого
-   зовнішнього моніторингу використовуйте `GET /api/health` без `db=1`: він
-   перевіряє роботу застосунку без пробудження Neon.
+Сайт, exchange worker, Telegram listener і контейнер тригерів працюють у Docker на одній VM; деплой — з `main`
+через GitHub Actions (`.github/workflows/worker-deploy.yml`, `deploy/worker-update.sh`). Образ сайта
+(`Dockerfile.web`, Next standalone) збирається в Actions і публікується в GHCR, HTTPS дає Caddy.
+Покроково — `docs/MIGRATIONS.md` §5 і §5c, змінні сайта — `docs/INFRASTRUCTURE.md` §6a.
 
-### Cron (оновлення цін / тригери / снапшоти)
-
-Фон має два захищені HTTP-ендпоінти: `GET /api/cron/update-prices` для синхронізації
-балансів, цін і знімків та `GET /api/cron/check-triggers` для перевірки цінових
-тригерів і Telegram-сповіщень. Обидва вимагають `Authorization: Bearer ${CRON_SECRET}`;
-без налаштованого `CRON_SECRET` вони відхиляють запити. Локальний `cron:local`
-виконує обидва кроки.
-
-Два джерела викликів цього ендпоінта:
-
-1. **Vercel Cron** (`vercel.json`, `0 6 * * *` та `5 6 * * *`) — штатний планувальник, раз на добу.
-   На Hobby-плані Vercel дозволяє лише добову частоту, тому це резервний/демонстраційний канал.
-2. **Контейнер тригерів на VM** — основний: сам перевіряє тригери і кожні 30 хвилин (:00/:30)
-   викликає `/api/cron/update-prices` з `Authorization: Bearer <CRON_SECRET>`
-   (див. `docs/MIGRATIONS.md` §5a–5b).
+- **Neon Postgres:** `DATABASE_URL` — pooled рядок (`-pooler`, `?sslmode=require&pgbouncer=true`),
+  `DIRECT_URL` — direct, для міграцій Prisma.
+- **Перевірка:** `GET /api/health?db=1` перевіряє БД; для частого моніторингу — `GET /api/health`
+  без `db=1`, він не будить Neon.
+- **Фон:** контейнер тригерів сам перевіряє тригери й у вікна :00/:30 оновлює ціни, баланси й знімки
+  (`UPDATE_PRICES_LOCAL=1`). Ендпоінти `/api/cron/update-prices` і `/api/cron/check-triggers` лишаються
+  для ручного запуску з `Authorization: Bearer ${CRON_SECRET}`; `cron:local` виконує обидва кроки локально.
 
 Показник `/api/portfolio/pnl` — зміна вартості між знімками, а не прибуток від
 інвестиції: внесення й виведення коштів окремо не враховуються.
-
-> ⚠️ **Hobby-план Vercel виконує cron лише раз на добу.** Розклад частіше за добовий
-> (`*/15`, `0 * * * *`) Vercel **відхиляє на білді**. Для оновлення кожні 15 хв
-> використовуй зовнішній планувальник (вище) або перейди на **Pro**.
-
-> ℹ️ `node-cron`/`lib/cron/scheduler.ts` — лише для локалки; на Vercel (serverless) постійний
-> процес не запускається, і це нормально.
 
 ### Google and Telegram sign-in
 
@@ -226,8 +201,8 @@ hash and increment sessionVersion to revoke existing sessions.
 PostgreSQL AuthRateLimit counters enforce 15-minute windows across serverless
 instances (login: 60 attempts per IP / 10 per email+IP; registration and password
 changes: 10 per IP / 5 per identity+IP). Keys are HMAC hashes and expired windows
-are cleaned up. The address headers rely on Vercel's trusted proxy; another
-hosting environment must supply trusted proxy headers. Limits fail closed if
+are cleaned up. The address comes from `X-Forwarded-For` set by Caddy, which replaces any
+client-supplied value (checked 06.12); another proxy must do the same. Limits fail closed if
 the shared database is unavailable. Abandoned link intents are cleared before
 ordinary Telegram sign-in; linking requires explicit intent, the same unexpired
 session, an active user and transactional identity ownership checks.

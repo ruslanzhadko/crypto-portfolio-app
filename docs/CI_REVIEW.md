@@ -75,5 +75,5 @@ filter by role rather than hidden DOM copies during hydration.
 Real Binance/Bybit/Hyperliquid credentials, rate limits, actual exchange
 balances/positions, production migration/backup, VM reboot recovery and a
 real deployment failure/rollback drill are not covered by fixture E2E.
-Vercel builds independently; a green worker check does not prove its deployment
-is ready. The Actions workflow does not gate Vercel's automatic deployment.
+Since 12.2026 the website is deployed by the same workflow (image `web-image`, started on the
+VM only after its healthcheck); a green run still does not prove a page works with production data.

@@ -32,12 +32,17 @@ function toBotPosition(p: OpenPosition, connectionId: string, exchange: string):
   };
 }
 
-/** The worker has no public URL of its own: the site is where it sends its activity polls. */
+/**
+ * Public site address for links in Telegram messages: NEXT_PUBLIC_APP_URL, else the origin of the
+ * activity URL when it is public HTTPS. On the VM the activity URL is internal (http://web:3000),
+ * which must never reach a message.
+ */
 export function workerSiteUrl(env: NodeJS.ProcessEnv = process.env) {
   const site = env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "");
   if (site) return site;
   try {
-    return env.EXCHANGE_ACTIVITY_URL ? new URL(env.EXCHANGE_ACTIVITY_URL).origin : null;
+    const activity = env.EXCHANGE_ACTIVITY_URL ? new URL(env.EXCHANGE_ACTIVITY_URL) : null;
+    return activity?.protocol === "https:" ? activity.origin : null;
   } catch {
     return null;
   }
