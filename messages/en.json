@@ -1311,5 +1311,18 @@
     "include": "Count in the statistics again",
     "excludedCount": "{count} left out",
     "excludedHint": "Left out of the statistics"
+  },
+  "Errors": {
+    "notFoundTitle": "Page not found",
+    "notFoundDescription": "The address may be mistyped, or the page was moved or removed.",
+    "itemNotFoundTitle": "Nothing here",
+    "itemNotFoundDescription": "This item does not exist, was deleted, or belongs to another account.",
+    "errorTitle": "Something went wrong",
+    "errorDescription": "This page could not load. Your data is safe; try again in a few seconds.",
+    "retry": "Try again",
+    "home": "Home",
+    "dashboard": "Go to portfolio",
+    "back": "Back",
+    "reference": "Error code"
   }
 }

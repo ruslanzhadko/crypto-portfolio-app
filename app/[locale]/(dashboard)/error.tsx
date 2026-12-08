@@ -1,26 +1,8 @@
 'use client';
 
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { RouteError } from '@/components/errors/route-error';
 
-export default function DashboardError({
-  error,
-  reset,
-}: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
-  return (
-    <Card className="card-gradient">
-      <CardHeader>
-        <CardTitle>Щось пішло не так</CardTitle>
-        <CardDescription>
-          {error.message || 'Несподівана помилка. Спробуйте ще раз.'}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <Button onClick={() => reset()}>Спробувати знову</Button>
-      </CardContent>
-    </Card>
-  );
+/** Inside the dashboard layout: the sidebar stays, so the user can go elsewhere. */
+export default function DashboardError(props: { error: Error & { digest?: string }; reset: () => void }) {
+  return <RouteError {...props} home="/dashboard" />;
 }
