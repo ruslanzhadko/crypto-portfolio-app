@@ -266,7 +266,11 @@
     "toastSyncDoneDescription": "{tokens} токенів · {spam} спам відфільтровано",
     "toastDeleteFailedTitle": "Не вдалось видалити",
     "toastDeletedTitle": "Гаманець видалено",
-    "unavailableChains": "Не вдалося оновити: {chains}. Попередні баланси збережено."
+    "unavailableChains": "Не вдалося оновити: {chains}. Попередні баланси збережено.",
+    "syncErrorPROVIDER_CONFIG": "Провайдер даних відхилив запит. Попередні баланси збережено, спробуйте пізніше.",
+    "syncErrorPROVIDER_BUSY": "Провайдер даних перевантажений. Попередні баланси збережено, спробуйте за хвилину.",
+    "syncErrorPROVIDER_DOWN": "Провайдер даних тимчасово недоступний. Попередні баланси збережено, спробуйте пізніше.",
+    "toastSyncFailedRetry": "Спробуйте пізніше"
   },
   "AddWalletDialog": {
     "triggerButton": "Додати гаманець",

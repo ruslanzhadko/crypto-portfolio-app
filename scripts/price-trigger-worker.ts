@@ -13,7 +13,8 @@ import { createAlertSignalClient } from "../lib/alerts/signal-client";
 import { createTriggersVersionClient } from "../lib/triggers/signal";
 import { createUpdatePricesCaller } from "../lib/triggers/update-prices";
 import { WalletTransferAlertService } from "../lib/wallets/transfer-alerts";
-import { createWalletSyncHealth } from "../lib/wallets/sync-health";
+import { createWalletSyncHealth, noteWalletSyncError } from "../lib/wallets/sync-health";
+import { syncActiveWallets } from "../lib/wallets/active-sync";
 import {
   deliverFiring,
   loadActiveTriggers,
@@ -116,6 +117,12 @@ async function tick() {
       .reload()
       .then(() => walletTransfers.poll())
       .catch(() => console.warn("[wallet-transfers] window failed; next window retries"));
+    // Wallets with a new transaction are synced now instead of in their 4-hour turn (needs the provider keys here).
+    const active = walletTransfers.takeActive();
+    if (active.length && walletPrices?.local)
+      await syncActiveWallets(active, noteWalletSyncError).catch(() =>
+        console.warn("[wallet-sync] quick sync failed; the regular sync catches up"),
+      );
     // Close pooled connections so they cannot keep the database awake.
     await prisma.$disconnect();
   } else if (versions && now - versionPolledAt >= VERSION_POLL_MS) {

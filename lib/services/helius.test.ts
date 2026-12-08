@@ -43,10 +43,28 @@ describe('fetchSolanaBalances', () => {
 
   it('does not turn provider failures into an empty wallet', async () => {
     process.env.HELIUS_API_KEY = 'test-key';
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 429 })));
-    await expect(fetchSolanaBalances('wallet')).rejects.toEqual(expect.objectContaining({
-      name: 'HeliusApiError', status: 429,
-    } satisfies Partial<HeliusApiError>));
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('', { status: 429 }));
+    vi.stubGlobal('fetch', fetchMock);
+    vi.useFakeTimers();
+    try {
+      const failed = expect(fetchSolanaBalances('wallet')).rejects.toEqual(expect.objectContaining({
+        name: 'HeliusApiError', status: 429,
+      } satisfies Partial<HeliusApiError>));
+      await vi.runAllTimersAsync();
+      await failed;
+    } finally {
+      vi.useRealTimers();
+    }
+    // A rate limit is retried twice before the sync gives up.
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  });
+
+  it('does not retry a rejected key', async () => {
+    process.env.HELIUS_API_KEY = 'test-key';
+    const fetchMock = vi.fn().mockImplementation(async () => new Response('', { status: 401 }));
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(fetchSolanaBalances('wallet')).rejects.toMatchObject({ status: 401, transient: false });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('requires a configured API key', async () => {

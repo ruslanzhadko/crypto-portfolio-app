@@ -1,4 +1,3 @@
-import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db/prisma";
 import { isDemoUser } from "@/lib/demo/config";
 import { escapeHtml, formatKyivTime, sendTelegramHtml } from "@/lib/services/telegram";
@@ -19,9 +18,12 @@ import {
 } from "@/lib/exchanges/transfer-alert-format";
 
 /**
- * Telegram alerts for wallet sends and receives. Runs in the :00/:30 window of the trigger worker,
- * when the database is awake anyway: each wallet's newest transactions are read from the same
- * providers as the site's transaction list (spam marked the same way) and compared in memory.
+ * Telegram alerts for wallet sends and receives, and the signal for a quick balance sync.
+ * Runs in the :00/:30 window of the trigger worker, when the database is awake anyway: each
+ * wallet's newest transactions are read from the same providers as the site's transaction list
+ * (spam marked the same way) and compared in memory. Every active wallet is read, so a wallet with
+ * a new transaction is synced in the same window instead of waiting for its 4-hour turn; the
+ * Telegram message goes only to users who turned transfer alerts on.
  * Free-tier budget: one read per wallet per window (two or three provider calls).
  *
  * The first read after a start is the base: only transactions made after the start are reported.
@@ -45,7 +47,8 @@ export type WalletTx = {
 
 type Watched = TransactionWalletRef & {
   label: string | null;
-  chatId: string;
+  /** Null when the user gets no transfer alerts: the wallet is read for the quick sync only. */
+  chatId: string | null;
   own: OwnWallet[];
   seen: Set<string> | null;
 };
@@ -109,6 +112,8 @@ export class WalletTransferAlertService {
   private wallets: Watched[] = [];
   /** Where the next window starts when the last one ran out of time. */
   private cursor = 0;
+  /** Wallets with a new transaction since the last takeActive(), to be synced. */
+  private active = new Set<string>();
 
   constructor(
     private readonly startedAt = Date.now(),
@@ -121,21 +126,13 @@ export class WalletTransferAlertService {
   }
 
   async reload() {
-    if (!process.env.TELEGRAM_BOT_TOKEN) {
-      this.wallets = [];
-      return;
-    }
     const users = (
       await prisma.user.findMany({
-        where: {
-          isBlocked: false,
-          telegramChatId: { not: null },
-          telegramNotificationsEnabled: true,
-          positionAlerts: { not: Prisma.DbNull },
-        },
+        where: { isBlocked: false, wallets: { some: { isActive: true } } },
         select: {
           id: true,
           telegramChatId: true,
+          telegramNotificationsEnabled: true,
           positionAlerts: true,
           wallets: {
             where: { isActive: true },
@@ -143,20 +140,39 @@ export class WalletTransferAlertService {
           },
         },
       })
-    ).filter((u) => !isDemoUser(u.id) && transferAlertsOn(readPositionAlertSettings(u.positionAlerts)));
+    ).filter((u) => !isDemoUser(u.id));
     const known = new Map(this.wallets.map((w) => [w.id, w]));
-    this.wallets = users.flatMap((u) =>
-      u.wallets.map((w) => ({
+    let alerted = 0;
+    this.wallets = users.flatMap((u) => {
+      const chatId =
+        process.env.TELEGRAM_BOT_TOKEN &&
+        u.telegramChatId &&
+        u.telegramNotificationsEnabled &&
+        u.positionAlerts !== null &&
+        transferAlertsOn(readPositionAlertSettings(u.positionAlerts))
+          ? u.telegramChatId
+          : null;
+      if (chatId) alerted++;
+      return u.wallets.map((w) => ({
         id: w.id,
         address: w.address,
         network: w.network,
         label: w.label,
-        chatId: u.telegramChatId!,
+        chatId,
         own: u.wallets,
         seen: known.get(w.id)?.seen ?? null,
-      })),
+      }));
+    });
+    console.log(
+      `[wallet-transfers] ${users.length} user(s), ${this.wallets.length} wallet(s), alerts for ${alerted} user(s)`,
     );
-    console.log(`[wallet-transfers] ${users.length} user(s), ${this.wallets.length} wallet(s)`);
+  }
+
+  /** Wallets that had a new transaction since the last call; the caller syncs them. */
+  takeActive(): string[] {
+    const ids = [...this.active];
+    this.active.clear();
+    return ids;
   }
 
   /** One read per wallet, as many as fit in the time budget. */
@@ -186,14 +202,17 @@ export class WalletTransferAlertService {
   async compare(wallet: Watched, rows: WalletTx[]) {
     const first = wallet.seen === null;
     const seen = (wallet.seen ??= new Set());
+    // Swaps and contract calls change balances too; spam airdrops do not count.
     const fresh = rows
-      .filter(isTransfer)
+      .filter((tx) => !!tx.hash && !tx.isSpam)
       .filter((tx) => !seen.has(keyOf(tx)))
       .sort((a, b) => Date.parse(a.timestamp ?? "") - Date.parse(b.timestamp ?? ""));
     for (const tx of fresh) {
       seen.add(keyOf(tx));
       const at = Date.parse(tx.timestamp ?? "");
       if (first && !(at >= this.startedAt)) continue;
+      this.active.add(wallet.id);
+      if (!wallet.chatId || !isTransfer(tx)) continue;
       await sendTelegramHtml(wallet.chatId, formatWalletTransfer(tx, wallet, wallet.own)).catch(() =>
         console.warn("[wallet-transfers] message not sent"),
       );

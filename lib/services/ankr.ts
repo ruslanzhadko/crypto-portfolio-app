@@ -1,5 +1,6 @@
 import axios, { AxiosError } from 'axios';
 import type { NormalizedToken, NormalizedTransaction } from './token-types';
+import { isTransientStatus, withProviderRetry } from './provider-retry';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Ankr Advanced API — multi-chain EVM balance fetching.
@@ -86,7 +87,8 @@ interface AnkrRpcResponse {
 // ─── Public API ────────────────────────────────────────────────────────────
 
 export class AnkrApiError extends Error {
-  constructor(message: string) {
+  /** HTTP status; undefined for a network error, a timeout or an RPC error in the body. */
+  constructor(message: string, readonly status?: number, readonly transient = isTransientStatus(status)) {
     super(message);
     this.name = 'AnkrApiError';
   }
@@ -108,41 +110,49 @@ export async function fetchEVMBalancesFromAnkr(
   let pageToken: string | undefined;
 
   do {
-    let data: AnkrRpcResponse;
+    const requestPage = async (): Promise<AnkrRpcResponse> => {
+      let data: AnkrRpcResponse;
 
-    try {
-      const response = await axios.post<AnkrRpcResponse>(
-        getEndpoint(),
-        {
-          jsonrpc: '2.0',
-          method: 'ankr_getAccountBalance',
-          params: {
-            walletAddress,
-            blockchain: [...ANKR_CHAINS],
-            pageSize: 50,
-            ...(pageToken ? { pageToken } : {}),
+      try {
+        const response = await axios.post<AnkrRpcResponse>(
+          getEndpoint(),
+          {
+            jsonrpc: '2.0',
+            method: 'ankr_getAccountBalance',
+            params: {
+              walletAddress,
+              blockchain: [...ANKR_CHAINS],
+              pageSize: 50,
+              ...(pageToken ? { pageToken } : {}),
+            },
+            id: 1,
           },
-          id: 1,
-        },
-        {
-          timeout: 30_000,
-          headers: { 'Content-Type': 'application/json' },
-        },
-      );
-      data = response.data;
-    } catch (err) {
-      const status = err instanceof AxiosError ? err.response?.status : undefined;
-      const msg = err instanceof Error ? err.message : String(err);
-      console.error(`[Ankr] fetchEVMBalances помилка (status=${status ?? 'n/a'}): ${msg}`);
-      // Не зберігаємо частковий результат після збою будь-якої сторінки.
-      throw new AnkrApiError(`Ankr недоступний: ${msg}`);
-    }
+          {
+            timeout: 30_000,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        );
+        data = response.data;
+      } catch (err) {
+        const status = err instanceof AxiosError ? err.response?.status : undefined;
+        const msg = err instanceof Error ? err.message : String(err);
+        console.error(`[Ankr] fetchEVMBalances помилка (status=${status ?? 'n/a'}): ${msg}`);
+        // Не зберігаємо частковий результат після збою будь-якої сторінки.
+        throw new AnkrApiError(`Ankr недоступний: ${msg}`, status);
+      }
 
-    if (data.error) {
-      const msg = `RPC ${data.error.code}: ${data.error.message}`;
-      console.error(`[Ankr] ${msg}`);
-      throw new AnkrApiError(msg);
-    }
+      if (data.error) {
+        const msg = `RPC ${data.error.code}: ${data.error.message}`;
+        console.error(`[Ankr] ${msg}`);
+        // -32xxx server-side codes (rate limit, internal error) are worth one more try.
+        throw new AnkrApiError(msg, undefined, data.error.code <= -32000 && data.error.code > -32100);
+      }
+      return data;
+    };
+    const data = await withProviderRetry(
+      requestPage,
+      (err) => err instanceof AnkrApiError && err.transient,
+    );
 
     if (!data.result || !Array.isArray(data.result.assets)) {
       throw new AnkrApiError('Ankr повернув неповну відповідь');

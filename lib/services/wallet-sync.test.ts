@@ -272,3 +272,26 @@ it("does not report exchange-managed HyperCore as unavailable while preserving i
   });
   vi.unstubAllEnvs();
 });
+
+describe("one sync per wallet", () => {
+  it("shares a running sync between callers", async () => {
+    const [a, b] = await Promise.all([syncWallet("wallet"), syncWallet("wallet")]);
+    expect(a).toBe(b);
+    expect(mocks.ankr).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the stored balances without a provider call when the wallet was just synced", async () => {
+    const { prisma } = await import("@/lib/db/prisma");
+    const lastSyncAt = new Date(Date.now() - 20_000);
+    vi.mocked(prisma.wallet.findUnique).mockResolvedValueOnce({
+      id: "wallet", address: "0x123", network: "EVM", userId: "u", lastSyncAt,
+    } as never);
+    vi.mocked(prisma.tokenBalance.findMany).mockResolvedValueOnce([
+      { usdValue: 10, isSpam: false },
+      { usdValue: 0, isSpam: true },
+    ] as never);
+    const result = await syncWallet("wallet", { freshForMs: 60_000 });
+    expect(result).toMatchObject({ skipped: true, tokensSynced: 2, spamFiltered: 1, totalUsd: 10, syncedAt: lastSyncAt });
+    expect(mocks.ankr).not.toHaveBeenCalled();
+  });
+});

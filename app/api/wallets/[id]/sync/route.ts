@@ -3,11 +3,13 @@ import { requireUser } from '@/lib/api/auth-guard';
 import { apiError, handleUnknown, ok } from '@/lib/api/response';
 import { syncWallet } from '@/lib/services/wallet-sync';
 import { savePortfolioSnapshot } from '@/lib/services/portfolio';
-import { HeliusApiError, HeliusConfigError } from '@/lib/services/helius';
-import { AnkrApiError } from '@/lib/services/ankr';
+import { walletSyncErrorCode, walletSyncErrorReason } from '@/lib/wallets/sync-errors';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
+
+/** Repeated clicks within a minute get the stored balances: provider credits are spent per sync. */
+const MANUAL_FRESH_MS = 60_000;
 
 export async function POST(
   _req: Request,
@@ -23,20 +25,15 @@ export async function POST(
     });
     if (!wallet) return apiError('NOT_FOUND', 'Гаманець не знайдено');
 
-    const result = await syncWallet(wallet.id);
-    savePortfolioSnapshot(guard.user.id).catch(() => {});
+    const result = await syncWallet(wallet.id, { freshForMs: MANUAL_FRESH_MS });
+    if (!result.skipped) savePortfolioSnapshot(guard.user.id).catch(() => {});
 
     return ok({ result });
   } catch (err) {
-    if (err instanceof AnkrApiError) {
-      return apiError('UPSTREAM_ERROR', `Ankr: ${err.message}`);
-    }
-    if (err instanceof HeliusConfigError) {
-      return apiError('INTERNAL_ERROR', err.message);
-    }
-    if (err instanceof HeliusApiError) {
-      return apiError('UPSTREAM_ERROR', `Helius: ${err.message}`);
-    }
-    return handleUnknown(err);
+    const reason = walletSyncErrorCode(err);
+    if (reason === 'UNKNOWN') return handleUnknown(err);
+    console.warn(`[wallet-sync] manual sync failed: ${walletSyncErrorReason(err)}`);
+    // The UI shows a translated text for `details.reason`; the message is only a fallback.
+    return apiError('UPSTREAM_ERROR', 'Wallet data provider is unavailable', { reason });
   }
 }

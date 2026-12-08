@@ -28,6 +28,8 @@ import { exchangesEnabled, HYPERCORE_CHAINS } from "@/lib/exchanges/config";
 import { syncWalletExchanges } from "@/lib/exchanges/wallet-discovery";
 
 export interface SyncResult {
+  /** True when the wallet had just been synced and the stored balances were returned instead. */
+  skipped?: boolean;
   unavailableChains?: string[];
   walletId: string;
   tokensSynced: number;
@@ -73,27 +75,57 @@ function upstreamFailure(error: unknown): string {
   return error instanceof Error ? error.name : "unknown error";
 }
 
-export async function syncWallet(walletId: string): Promise<SyncResult> {
+/**
+ * Syncs running in this process, by wallet. The :00/:30 window, a deposit-triggered sync and the
+ * Sync button can ask for the same wallet at once: they share one provider call and one write.
+ */
+const inFlight = new Map<string, Promise<SyncResult>>();
+
+export interface SyncOptions {
+  /** Return the stored balances when the wallet was synced this recently (no provider call). */
+  freshForMs?: number;
+}
+
+export function syncWallet(walletId: string, options: SyncOptions = {}): Promise<SyncResult> {
+  const running = inFlight.get(walletId);
+  if (running) return running;
+  const sync = runSync(walletId, options).finally(() => inFlight.delete(walletId));
+  inFlight.set(walletId, sync);
+  return sync;
+}
+
+async function storedResult(walletId: string, syncedAt: Date, skipped: boolean): Promise<SyncResult> {
+  const stored = await prisma.tokenBalance.findMany({
+    where: { walletId, isHidden: false },
+    select: { usdValue: true, isSpam: true },
+  });
+  return {
+    ...(skipped ? { skipped } : {}),
+    walletId,
+    tokensSynced: stored.length,
+    transactionsSynced: 0,
+    spamFiltered: skipped ? stored.filter((t) => t.isSpam).length : 0,
+    totalUsd: stored.reduce((total, t) => total + t.usdValue, 0),
+    syncedAt,
+  };
+}
+
+async function runSync(walletId: string, options: SyncOptions): Promise<SyncResult> {
   const wallet = await prisma.wallet.findUnique({
     where: { id: walletId },
-    select: { id: true, address: true, network: true, userId: true },
+    select: { id: true, address: true, network: true, userId: true, lastSyncAt: true },
   });
   if (!wallet) throw new Error("Гаманець не знайдено");
+  if (
+    options.freshForMs &&
+    wallet.lastSyncAt &&
+    Date.now() - wallet.lastSyncAt.getTime() < options.freshForMs
+  )
+    return storedResult(walletId, wallet.lastSyncAt, true);
   // Demo wallets hold made-up coins: never ask a chain, keep the stored balances (live prices).
   if (isDemoUser(wallet.userId)) {
     await prisma.wallet.update({ where: { id: walletId }, data: { lastSyncAt: new Date() } });
-    const stored = await prisma.tokenBalance.findMany({
-      where: { walletId, isHidden: false },
-      select: { usdValue: true },
-    });
-    return {
-      walletId,
-      tokensSynced: stored.length,
-      transactionsSynced: 0,
-      spamFiltered: 0,
-      totalUsd: stored.reduce((total, t) => total + t.usdValue, 0),
-      syncedAt: new Date(),
-    };
+    return storedResult(walletId, new Date(), false);
   }
 
   // Транзакції більше не синхронізуються в БД — підтягуються live з Ankr при перегляді.

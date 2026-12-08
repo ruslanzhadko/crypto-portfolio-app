@@ -266,7 +266,11 @@
     "toastSyncDoneDescription": "{tokens} токенов · {spam} спам отфильтровано",
     "toastDeleteFailedTitle": "Не удалось удалить",
     "toastDeletedTitle": "Кошелёк удалён",
-    "unavailableChains": "Не удалось обновить: {chains}. Предыдущие балансы сохранены."
+    "unavailableChains": "Не удалось обновить: {chains}. Предыдущие балансы сохранены.",
+    "syncErrorPROVIDER_CONFIG": "Провайдер данных отклонил запрос. Прежние балансы сохранены, попробуйте позже.",
+    "syncErrorPROVIDER_BUSY": "Провайдер данных перегружен. Прежние балансы сохранены, попробуйте через минуту.",
+    "syncErrorPROVIDER_DOWN": "Провайдер данных временно недоступен. Прежние балансы сохранены, попробуйте позже.",
+    "toastSyncFailedRetry": "Попробуйте позже"
   },
   "AddWalletDialog": {
     "triggerButton": "Добавить кошелёк",

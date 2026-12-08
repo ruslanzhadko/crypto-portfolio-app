@@ -9,6 +9,7 @@ import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils/cn';
 import { getChainDisplayName } from '@/lib/utils/networks';
 import { runInBackground, useBackgroundTask } from '@/components/dashboard/background-tasks';
+import { syncErrorText } from '@/components/wallets/sync-error-text';
 
 export function WalletSyncButton({
   walletId,
@@ -27,22 +28,26 @@ export function WalletSyncButton({
     runInBackground(`wallet-sync:${walletId}`, async () => {
       const res = await fetch(`/api/wallets/${walletId}/sync`, { method: 'POST' });
       if (!res.ok) {
-        const body = (await res.json().catch(() => null)) as
-          | { error?: { message?: string } }
-          | null;
         toast({
           variant: 'destructive',
-          title: 'Sync не вдався',
-          description: body?.error?.message ?? 'Спробуйте пізніше',
+          title: t('toastSyncFailedTitle'),
+          description: await syncErrorText(res, t),
         });
         return;
       }
       const data = (await res.json()) as {
-        result?: { tokensSynced?: number; transactionsSynced?: number; unavailableChains?: string[] };
+        result?: { tokensSynced?: number; spamFiltered?: number; unavailableChains?: string[] };
       };
       toast({
-        title: 'Sync завершено',
-        description: data.result?.unavailableChains?.length ? t('unavailableChains', { chains: [...new Set(data.result.unavailableChains.map(getChainDisplayName))].join(', ') }) : `${data.result?.tokensSynced ?? 0} токенів · ${data.result?.transactionsSynced ?? 0} транзакцій`,
+        title: t('toastSyncDoneTitle'),
+        description: data.result?.unavailableChains?.length
+          ? t('unavailableChains', {
+              chains: [...new Set(data.result.unavailableChains.map(getChainDisplayName))].join(', '),
+            })
+          : t('toastSyncDoneDescription', {
+              tokens: data.result?.tokensSynced ?? 0,
+              spam: data.result?.spamFiltered ?? 0,
+            }),
       });
       // Сигналізуємо клієнтським компонентам (TransactionList тощо) про оновлення
       window.dispatchEvent(new CustomEvent('wallet-synced', { detail: { walletId } }));

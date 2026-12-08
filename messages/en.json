@@ -266,7 +266,11 @@
     "toastSyncDoneDescription": "{tokens} tokens · {spam} spam filtered",
     "toastDeleteFailedTitle": "Failed to delete",
     "toastDeletedTitle": "Wallet deleted",
-    "unavailableChains": "Could not refresh: {chains}. Previous balances were preserved."
+    "unavailableChains": "Could not refresh: {chains}. Previous balances were preserved.",
+    "syncErrorPROVIDER_CONFIG": "The data provider rejected our request. Previous balances were kept; try again later.",
+    "syncErrorPROVIDER_BUSY": "The data provider is busy. Previous balances were kept; try again in a minute.",
+    "syncErrorPROVIDER_DOWN": "The data provider is temporarily unavailable. Previous balances were kept; try again later.",
+    "toastSyncFailedRetry": "Try again later"
   },
   "AddWalletDialog": {
     "triggerButton": "Add wallet",

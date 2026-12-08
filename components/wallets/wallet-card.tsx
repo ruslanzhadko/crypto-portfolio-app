@@ -22,6 +22,7 @@ import { formatRelativeCompact, formatUsd, shortAddress } from '@/lib/utils/form
 import { useToast } from '@/hooks/use-toast';
 import { cn } from '@/lib/utils/cn';
 import { runInBackground, useBackgroundTask } from '@/components/dashboard/background-tasks';
+import { syncErrorText } from '@/components/wallets/sync-error-text';
 import { useIsDemo } from "@/components/demo/demo-context";
 
 function tokenLabel(t: ReturnType<typeof useTranslations<'WalletCard'>>, count: number) {
@@ -65,13 +66,10 @@ export function WalletCard({ wallet, portfolioTotalUsd }: WalletCardProps) {
           method: 'POST',
         });
         if (!res.ok) {
-          const body = (await res.json().catch(() => null)) as {
-            error?: { message?: string };
-          } | null;
           toast({
             variant: 'destructive',
             title: t('toastSyncFailedTitle'),
-            description: body?.error?.message ?? t('toastSyncFailedUnknown'),
+            description: await syncErrorText(res, t),
           });
           return;
         }

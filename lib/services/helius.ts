@@ -1,3 +1,4 @@
+import { isTransientStatus, withProviderRetry } from './provider-retry';
 import type { NormalizedToken } from './token-types';
 import { COINGECKO_ID_BY_SOLANA_MINT } from '@/lib/utils/known-solana-tokens';
 
@@ -46,7 +47,7 @@ export class HeliusConfigError extends Error {
 export class HeliusApiError extends Error {
   status?: number;
 
-  constructor(message: string, status?: number) {
+  constructor(message: string, status?: number, readonly transient = isTransientStatus(status)) {
     super(message);
     this.name = 'HeliusApiError';
     this.status = status;
@@ -100,7 +101,8 @@ async function getAssetsPage(
 
   const payload = (await response.json()) as HeliusRpcResponse;
   if (payload.error || !payload.result) {
-    throw new HeliusApiError(payload.error?.message ?? 'Helius returned an invalid response');
+    // An RPC error in the body (bad params, unknown owner) will not pass on a second try.
+    throw new HeliusApiError(payload.error?.message ?? 'Helius returned an invalid response', undefined, false);
   }
   return payload.result;
 }
@@ -115,7 +117,10 @@ export async function fetchSolanaBalances(address: string): Promise<NormalizedTo
   let fetched = 0;
 
   do {
-    const result = await getAssetsPage(address, apiKey, page);
+    const result = await withProviderRetry(
+      () => getAssetsPage(address, apiKey, page),
+      (err) => err instanceof HeliusApiError && err.transient,
+    );
     const items = Array.isArray(result.items) ? result.items : [];
 
     if (page === 1) {

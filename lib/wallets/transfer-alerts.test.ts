@@ -52,6 +52,16 @@ describe("WalletTransferAlertService", () => {
     expect(send.mock.calls[1]![1]).toContain("на свой кошелёк «Cold»");
   });
 
+  it("marks wallets with new transactions for a quick sync, alerts or not", async () => {
+    const service = new WalletTransferAlertService(START, async () => []);
+    const silent = { ...wallet(), id: "w2", chatId: null };
+    await service.compare(silent, [tx({ hash: "0xswap", type: "swap" })]);
+    await service.compare(wallet(), [tx({ hash: "0xspam", isSpam: true }), tx({ hash: "0xold", timestamp: new Date(START - 1).toISOString() })]);
+    expect(send).not.toHaveBeenCalled();
+    expect(service.takeActive()).toEqual(["w2"]);
+    expect(service.takeActive()).toEqual([]);
+  });
+
   it("skips spam, swaps and empty amounts", () => {
     expect(isTransfer(tx({ isSpam: true }))).toBe(false);
     expect(isTransfer(tx({ type: "swap" }))).toBe(false);

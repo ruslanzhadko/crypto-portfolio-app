@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/db/prisma";
 import { demoUserId } from "@/lib/demo/config";
 import { escapeHtml, sendTelegramHtml } from "@/lib/services/telegram";
+import { walletSyncErrorReason } from "@/lib/wallets/sync-errors";
 
 /**
  * Wallet syncs that keep failing are only visible in the logs, and the cards just say "Outdated":
@@ -16,7 +17,7 @@ const MAX_REASONS = 4;
 const errors = new Map<string, number>();
 
 export function noteWalletSyncError(err: unknown) {
-  const reason = (err instanceof Error ? `${err.name}: ${err.message}` : String(err)).slice(0, 120);
+  const reason = walletSyncErrorReason(err);
   errors.set(reason, (errors.get(reason) ?? 0) + 1);
 }
 

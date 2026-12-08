@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
       for (const w of wallets) {
         if (Date.now() - started > BUDGET_MS) break;
         try {
-          await syncWallet(w.id);
+          await syncWallet(w.id, { freshForMs: 60_000 });
           synced++;
         } catch (err) {
           console.error(`[deposit-sync] wallet sync failed walletId=${w.id}`, err);

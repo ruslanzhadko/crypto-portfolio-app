@@ -15,22 +15,25 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     date: "2026-12-08",
     title: {
-      ru: "Точнее изменение капитала",
-      uk: "Точніша зміна капіталу",
-      en: "More accurate capital change",
+      ru: "Капитал точнее, кошельки быстрее",
+      uk: "Капітал точніший, гаманці швидші",
+      en: "More accurate capital, faster wallets",
     },
     items: {
       ru: [
         "Кошелёк, который долго не синхронизировался, больше не даёт ложный скачок в изменении за день: такой скачок показан отдельным событием.",
         "Депозит на биржу со своего кошелька распознаётся как перевод между своими счетами, а не как приход извне.",
+        "Баланс кошелька обновляется в течение получаса после новой транзакции, а не раз в 4 часа; при сбое провайдера видно понятное сообщение.",
       ],
       uk: [
         "Гаманець, який довго не синхронізувався, більше не дає хибного стрибка у зміні за день: такий стрибок показано окремою подією.",
         "Депозит на біржу зі свого гаманця розпізнається як переказ між своїми рахунками, а не як надходження ззовні.",
+        "Баланс гаманця оновлюється протягом пів години після нової транзакції, а не раз на 4 години; при збої провайдера видно зрозуміле повідомлення.",
       ],
       en: [
         "A wallet that went long without syncing no longer shows a false jump in the daily change: the jump is listed as a separate event.",
         "A deposit to an exchange from your own wallet is recognised as a move between your accounts, not money from outside.",
+        "A wallet balance refreshes within half an hour of a new transaction instead of every 4 hours; provider outages show a clear message.",
       ],
     },
   },
