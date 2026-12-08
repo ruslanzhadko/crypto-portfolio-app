@@ -509,6 +509,42 @@ describe.skipIf(!enabled)("exchange database integration", () => {
       });
     expect((await getCapitalHistory(userId, 1)).changeUsd).toBeNull();
   });
+  it("leaves a wallet's catch-up after a long sync gap out of the change", async () => {
+    await prisma.portfolioCapitalSnapshot.deleteMany({ where: { userId } });
+    const wallet = await prisma.wallet.create({
+      data: { userId, address: "0xcatchup", network: "EVM", label: "Main EVM" },
+    });
+    const now = Date.now();
+    const old = new Date(now - 6 * 86_400_000).toISOString();
+    const rows: [number, string, string][] = [
+      [30, "3000", old], // stale for days, still shown at the old value
+      [20, "3010", old], // prices move the stored balances a little
+      [10, "2700", new Date(now - 10 * 60000).toISOString()], // finally synced
+      [5, "2720", new Date(now - 10 * 60000).toISOString()],
+    ];
+    for (const [minutes, value, syncedAt] of rows)
+      await prisma.portfolioCapitalSnapshot.create({
+        data: {
+          userId,
+          bucket: new Date(now - minutes * 60000),
+          totalUsd: value,
+          walletsUsd: value,
+          exchangesUsd: "0",
+          sourceSet: "w",
+          complete: true,
+          sources: [{ id: wallet.id, kind: "wallet", valueUsd: value, syncedAt }],
+        },
+      });
+    const history = await getCapitalHistory(userId, 1);
+    // 2720 − 3000 = −280, of which −310 is the catch-up: the day's own change is +30.
+    expect(Number(history.changeUsd)).toBeCloseTo(30, 6);
+    expect(history.events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: "RESYNCED", label: "Main EVM", deltaUsd: "-310.00", days: 6 }),
+      ]),
+    );
+    await prisma.wallet.delete({ where: { id: wallet.id } });
+  });
   it("thins long capital history in SQL but keeps ends and composition changes", async () => {
     await prisma.portfolioCapitalSnapshot.deleteMany({ where: { userId } });
     const start = Date.now() - 1500 * 300_000;

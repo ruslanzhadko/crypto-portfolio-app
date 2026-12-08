@@ -7,6 +7,9 @@ import { D, sum } from "./decimal";
 import { exchangesEnabled, HYPERCORE_CHAINS, staleLimits } from "./config";
 import { STABLECOINS } from "./deposit-watch";
 import { markTransfers, type TransferInput } from "@/lib/portfolio/capital-transfers";
+import { catchUpTotal, walletCatchUps } from "@/lib/portfolio/wallet-catch-up";
+import { transferChain } from "./transfer-networks";
+import { transactionInitiators } from "@/lib/services/transaction-verification";
 
 export async function migratedWalletIds(
   userId: string,
@@ -251,6 +254,8 @@ export async function saveCapitalSnapshot(
         id: w.id,
         kind: "wallet",
         valueUsd: w.valueUsd,
+        // Lets the history tell a long-missed sync from a real change (lib/portfolio/wallet-catch-up.ts).
+        syncedAt: w.updatedAt,
       })),
       ...overview.accounts
         .filter((a) => a.included)
@@ -293,7 +298,7 @@ export async function getCapitalHistory(userId: string, days: number) {
   const since = new Date(Date.now() - days * 86400_000);
   // Thin the five-minute observations in SQL, so only chart points leave the
   // database. First, last and source-set changes are always kept.
-  const [snapshots, events, transfers] = await Promise.all([
+  const [snapshots, events, transfers, catchUps, walletLabels] = await Promise.all([
     prisma.$queryRaw<HistoryRow[]>`
       SELECT bucket, "totalUsd", "walletsUsd", "exchangesUsd", complete, "sourceSet",
              "allComplete", "oneSourceSet", n
@@ -318,6 +323,8 @@ export async function getCapitalHistory(userId: string, days: number) {
       select: { kind: true, label: true, createdAt: true },
     }),
     historyTransfers(userId, since),
+    walletCatchUps(userId, since),
+    prisma.wallet.findMany({ where: { userId }, select: { id: true, label: true, address: true } }),
   ]);
   const first = snapshots[0],
     last = snapshots.at(-1);
@@ -339,23 +346,38 @@ export async function getCapitalHistory(userId: string, days: number) {
     transfers.rows,
     transfers.wallets,
   );
+  const labelOf = new Map(
+    walletLabels.map((w) => [w.id, w.label ?? `${w.address.slice(0, 6)}…${w.address.slice(-4)}`]),
+  );
+  // A wallet that caught up after a long gap moved the total by days of changes at once.
+  const change =
+    comparable && first && last
+      ? new D(last.totalUsd.toFixed())
+          .minus(first.totalUsd.toFixed())
+          .minus(catchUpTotal(catchUps, first.bucket.getTime(), last.bucket.getTime()).toFixed(6))
+      : null;
+  const catchUpEvents = catchUps
+    .filter((c) => labelOf.has(c.walletId))
+    .map((c) => ({
+      kind: "RESYNCED",
+      label: labelOf.get(c.walletId)!,
+      createdAt: new Date(c.at),
+      deltaUsd: c.deltaUsd.toFixed(2),
+      days: Math.max(1, Math.round(c.gapMs / 86_400_000)),
+    }));
   return {
     points: marked.points,
     transfers: marked.transfers,
-    events: events.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })),
-    changeUsd:
-      comparable && first && last
-        ? new D(last.totalUsd.toFixed())
-            .minus(first.totalUsd.toFixed())
-            .toFixed()
-        : null,
+    events: [
+      ...events.map((e) => ({ ...e, deltaUsd: null as string | null, days: null as number | null })),
+      ...catchUpEvents,
+    ]
+      .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
+      .map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })),
+    changeUsd: change ? change.toFixed() : null,
     changePercent:
-      comparable && first && last && first.totalUsd.gt(0)
-        ? new D(last.totalUsd.toFixed())
-            .minus(first.totalUsd.toFixed())
-            .div(first.totalUsd.toFixed())
-            .mul(100)
-            .toFixed()
+      change && first && first.totalUsd.gt(0)
+        ? change.div(first.totalUsd.toFixed()).mul(100).toFixed()
         : null,
   };
 }
@@ -382,6 +404,7 @@ async function historyTransfers(userId: string, since: Date) {
         amount: true,
         txHash: true,
         address: true,
+        network: true,
         occurredAt: true,
         connection: { select: { label: true } },
       },
@@ -421,6 +444,7 @@ async function historyTransfers(userId: string, since: Date) {
     for (const b of exchange)
       if (b.priceUsd) prices.set(b.symbol.toUpperCase(), Number(b.priceUsd.toFixed()));
   }
+  const senders = await depositSenders(rows);
   return {
     rows: rows.map((r): TransferInput => {
       const asset = r.asset.toUpperCase();
@@ -434,6 +458,7 @@ async function historyTransfers(userId: string, since: Date) {
         usd: price === undefined ? null : Number(r.amount.toFixed()) * price,
         txHash: r.txHash,
         address: r.address,
+        from: r.direction === "deposit" && r.txHash ? (senders.get(r.txHash.toLowerCase()) ?? null) : null,
         occurredAt: r.occurredAt.getTime(),
       };
     }),
@@ -442,4 +467,49 @@ async function historyTransfers(userId: string, since: Date) {
       label: w.label ?? `${w.address.slice(0, 6)}…${w.address.slice(-4)}`,
     })),
   };
+}
+
+/**
+ * Exchanges do not say which address a deposit came from; the chain does. Senders of recent EVM
+ * deposits are read once per process (the site runs as a long-lived container) so a deposit from
+ * an own wallet is marked as a move, not as money from outside.
+ */
+const senderCache = new Map<string, { from: string | null; at: number }>();
+const SENDER_RETRY_MS = 10 * 60_000;
+const MAX_SENDER_LOOKUPS = 20;
+
+/** Some exchanges store EVM hashes without the 0x prefix. */
+function senderKey(txHash: string | null): string | null {
+  const hash = txHash?.trim().toLowerCase();
+  if (!hash) return null;
+  return hash.startsWith("0x") ? hash : `0x${hash}`;
+}
+
+async function depositSenders(
+  rows: readonly { direction: string; txHash: string | null; network: string | null }[],
+): Promise<Map<string, string>> {
+  const now = Date.now();
+  const wanted: { hash: string; chainName: string }[] = [];
+  for (const r of rows) {
+    const hash = senderKey(r.txHash);
+    const chainName = transferChain(r.network);
+    if (r.direction !== "deposit" || !hash || !chainName || !/^0x[\da-f]{64}$/.test(hash)) continue;
+    const known = senderCache.get(hash);
+    if (known && (known.from || now - known.at < SENDER_RETRY_MS)) continue;
+    wanted.push({ hash, chainName });
+  }
+  const batch = wanted.slice(-MAX_SENDER_LOOKUPS);
+  if (batch.length) {
+    const found = await transactionInitiators(batch).catch(() => new Map<string, string>());
+    for (const { hash, chainName } of batch)
+      senderCache.set(hash, { from: found.get(`${chainName}:${hash}`) ?? null, at: now });
+    if (senderCache.size > 2000) senderCache.delete(senderCache.keys().next().value!);
+  }
+  const result = new Map<string, string>();
+  for (const r of rows) {
+    const key = senderKey(r.txHash);
+    const from = key ? senderCache.get(key)?.from : null;
+    if (from) result.set(r.txHash!.toLowerCase(), from);
+  }
+  return result;
 }

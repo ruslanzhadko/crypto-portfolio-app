@@ -1097,7 +1097,8 @@
     "events": {
       "CONNECTED": "Подключён",
       "DISCONNECTED": "Отключён",
-      "CREDENTIALS_CHANGED": "Ключ заменён"
+      "CREDENTIALS_CHANGED": "Ключ заменён",
+      "RESYNCED": "Обновлён после {days} дн. без синхронизации: {amount}. Не входит в изменение капитала"
     },
     "errors": {
       "UNAVAILABLE": "Биржа временно недоступна. Сохранены прежние данные; worker повторит запрос.",

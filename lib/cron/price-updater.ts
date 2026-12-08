@@ -7,6 +7,7 @@ import { sendPriceAlert, sendPriceTargetAlert, TelegramError } from '@/lib/servi
 import { savePortfolioSnapshot } from '@/lib/services/portfolio';
 import { syncWallet } from '@/lib/services/wallet-sync';
 import { recordHoldingSnapshots } from '@/lib/portfolio/holding-snapshots';
+import { noteWalletSyncError } from '@/lib/wallets/sync-health';
 import {
   checkedPrice,
   VERIFIED_COINGECKO_IDS,
@@ -591,6 +592,7 @@ async function syncDueWallets(startedAt: number): Promise<number> {
         synced++;
       } catch (err) {
         console.error(`[price-updater] wallet sync failed walletId=${wallet.id}`, err);
+        noteWalletSyncError(err);
       }
     }
   }

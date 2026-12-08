@@ -1097,7 +1097,8 @@
     "events": {
       "CONNECTED": "Connected",
       "DISCONNECTED": "Disconnected",
-      "CREDENTIALS_CHANGED": "Credentials replaced"
+      "CREDENTIALS_CHANGED": "Credentials replaced",
+      "RESYNCED": "Synced after {days} d without updates: {amount}. Not counted in the change in value"
     },
     "errors": {
       "UNAVAILABLE": "The exchange is temporarily unavailable. Previous data is retained; the worker will retry.",

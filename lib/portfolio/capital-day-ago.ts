@@ -2,13 +2,14 @@ import { getCache } from "@vercel/functions";
 import { prisma } from "@/lib/db/prisma";
 import { exchangesEnabled } from "@/lib/exchanges/config";
 import type { DayAgoCapital } from "./capital-summary";
+import { walletCatchUps } from "./wallet-catch-up";
 
 /**
  * Capital about 24 hours ago for the header pill's daily change. One indexed row, cached for ten
  * minutes: the reference moves slowly, so the database is not read on every pill poll.
  */
 const TTL_SECONDS = 600;
-const key = (userId: string) => `capital-day-ago:v1:${userId}`;
+const key = (userId: string) => `capital-day-ago:v2:${userId}`;
 
 export async function readDayAgoCapital(userId: string, now = Date.now()): Promise<DayAgoCapital | null> {
   const cached: unknown = await getCache().get(key(userId)).catch(() => undefined);
@@ -21,9 +22,19 @@ export async function readDayAgoCapital(userId: string, now = Date.now()): Promi
     const row = await prisma.portfolioCapitalSnapshot.findFirst({
       where: { userId, complete: true, bucket: { gte: from, lte: to } },
       orderBy: { bucket: "desc" },
-      select: { totalUsd: true, sourceSet: true },
+      select: { totalUsd: true, sourceSet: true, bucket: true },
     });
-    if (row) value = { totalUsd: row.totalUsd.toFixed(), sourceSet: row.sourceSet };
+    if (row) {
+      const catchUps = await walletCatchUps(userId, row.bucket);
+      const catchUpUsd = catchUps
+        .filter((c) => c.at > row.bucket.getTime())
+        .reduce((total, c) => total + c.deltaUsd, 0);
+      value = {
+        totalUsd: row.totalUsd.toFixed(),
+        sourceSet: row.sourceSet,
+        ...(catchUpUsd ? { catchUpUsd: catchUpUsd.toFixed(2) } : {}),
+      };
+    }
   } else {
     const row = await prisma.portfolioSnapshot.findFirst({
       where: { userId, timestamp: { gte: from, lte: to } },

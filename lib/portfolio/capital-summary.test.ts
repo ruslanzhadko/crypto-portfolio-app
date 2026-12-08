@@ -25,6 +25,10 @@ describe("daily change", () => {
     expect(change?.percent).toBeCloseTo(10, 9);
   });
 
+  it("leaves out wallets that caught up after a long gap", () => {
+    expect(dailyChange(summary, { totalUsd: "100", sourceSet: "s1", catchUpUsd: "-25" })?.usd).toBeCloseTo(35, 9);
+  });
+
   it("is unknown without a snapshot or after wallets or accounts changed", () => {
     expect(dailyChange(summary, null)).toBeNull();
     expect(dailyChange(summary, { totalUsd: "100", sourceSet: "s0" })).toBeNull();

@@ -1097,7 +1097,8 @@
     "events": {
       "CONNECTED": "Підключено",
       "DISCONNECTED": "Відключено",
-      "CREDENTIALS_CHANGED": "Ключ замінено"
+      "CREDENTIALS_CHANGED": "Ключ замінено",
+      "RESYNCED": "Оновлено після {days} дн. без синхронізації: {amount}. Не входить у зміну капіталу"
     },
     "errors": {
       "UNAVAILABLE": "Біржа тимчасово недоступна. Збережено попередні дані; worker повторить запит.",

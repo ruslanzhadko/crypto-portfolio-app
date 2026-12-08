@@ -40,7 +40,9 @@
   `web.env` **и** в env worker, затем пересоздать контейнеры.
 - **Фон без внешних cron:** триггеры на VM (правила в памяти, цены Binance → Gate раз в 20 с, иначе CoinGecko раз
   в 10 мин); тот же контейнер в окне :00/:30 обновляет цены и балансы кошельков, снимки капитала, лидеры роста
-  (`TokenPriceSeries`/`TokenHoldingSeries`). Vercel Cron и cron-job.org не используются.
+  (`TokenPriceSeries`/`TokenHoldingSeries`). Vercel Cron и cron-job.org не используются. Если кошельки не
+  синхронизируются дольше 12 ч, админам (`role=ADMIN` с привязанным Telegram) приходит сообщение с ошибками
+  провайдеров (`lib/wallets/sync-health.ts`). Ключи провайдеров в env VM — реальные значения, не имена переменных.
 - **Neon:** ветка `production` 0,25–0,5 CU, база 83 МБ после удаления `PriceHistory` (25.10).
 - **Биржи:** Binance, Bybit, Gate, OKX, Hyperliquid, Aster (Main EVM и Binance Wallet, Shield Mode).
   Binance и Gate в PARTIAL из-за пыли без цены. Перевод кошелёк → биржа не считается дважды: worker видит

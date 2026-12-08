@@ -13,6 +13,7 @@ import { createAlertSignalClient } from "../lib/alerts/signal-client";
 import { createTriggersVersionClient } from "../lib/triggers/signal";
 import { createUpdatePricesCaller } from "../lib/triggers/update-prices";
 import { WalletTransferAlertService } from "../lib/wallets/transfer-alerts";
+import { createWalletSyncHealth } from "../lib/wallets/sync-health";
 import {
   deliverFiring,
   loadActiveTriggers,
@@ -42,6 +43,8 @@ const walletPrices = createUpdatePricesCaller();
 const alertSignal = createAlertSignalClient();
 // Wallet sends and receives in Telegram, read once per window (lib/wallets/transfer-alerts.ts).
 const walletTransfers = new WalletTransferAlertService();
+// Tells the admins when wallets stop syncing; errors are seen only when the update runs here.
+const walletHealth = walletPrices?.local ? createWalletSyncHealth() : null;
 let mapping = new Map<string, { venue: Venue; pair: string }>();
 let coingecko = new Map<string, number>();
 let coingeckoAt = 0;
@@ -106,6 +109,8 @@ async function tick() {
     await reload(slot === -1 ? "started" : "window", now);
     slot = currentWindow;
     await updating;
+    if (updating)
+      await walletHealth?.check().catch(() => console.warn("[triggers] wallet health check failed"));
     // After the price update, so the two never share the provider's rate limit.
     await walletTransfers
       .reload()

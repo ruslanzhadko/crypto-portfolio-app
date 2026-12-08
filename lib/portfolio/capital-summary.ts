@@ -14,6 +14,8 @@ export interface CapitalSummary {
 export interface DayAgoCapital {
   totalUsd: string;
   sourceSet: string | null;
+  /** Wallets that synced after a long gap since then: their jump is not a change of the day. */
+  catchUpUsd?: string;
 }
 
 /**
@@ -26,7 +28,7 @@ export function dailyChange(
 ): { usd: number; percent: number | null } | null {
   if (!dayAgo || (dayAgo.sourceSet !== null && dayAgo.sourceSet !== summary.sourceSet)) return null;
   const before = Number(dayAgo.totalUsd);
-  const usd = Number(summary.totalUsd) - before;
+  const usd = Number(summary.totalUsd) - before - Number(dayAgo.catchUpUsd ?? 0);
   if (!Number.isFinite(usd)) return null;
   return { usd, percent: before > 0 ? (usd / before) * 100 : null };
 }

@@ -58,6 +58,16 @@ describe("markTransfers", () => {
     expect(result.transfers).toMatchObject([{ own: false, counterpart: null }]);
   });
 
+  it("names the own wallet a deposit was sent from, read from the chain", () => {
+    const points = [point(90, 5000, 2000), point(105, 5000, 3000), point(120, 5000, 3010)];
+    const result = markTransfers(
+      points,
+      [transfer({ from: "0xABC" })],
+      [{ address: "0xabc", label: "Binance Wallet" }],
+    );
+    expect(result.transfers).toMatchObject([{ own: true, counterpart: "Binance Wallet" }]);
+  });
+
   it("calls a deposit own when the wallets lost what the exchange got", () => {
     const points = [point(90, 5000, 2000), point(105, 4000, 3000)];
     const result = markTransfers(points, [transfer({})], []);

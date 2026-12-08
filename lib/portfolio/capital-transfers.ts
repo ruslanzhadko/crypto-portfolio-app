@@ -21,6 +21,8 @@ export interface TransferInput {
   usd: number | null;
   txHash: string | null;
   address: string | null;
+  /** Sender of a deposit as read from the chain, when known. */
+  from?: string | null;
   occurredAt: number;
 }
 
@@ -76,10 +78,8 @@ export function markTransfers<P extends Point>(
     if (paired.has(t) || t.usd === null || t.usd < MIN_TRANSFER_USD) continue;
     const hash = normalizeHash(t.txHash);
     const into = t.direction === "withdrawal" && hash ? deposits.get(hash) : undefined;
-    const wallet =
-      t.direction === "withdrawal" && t.address
-        ? (walletByAddress.get(t.address.toLowerCase()) ?? null)
-        : null;
+    const other = t.direction === "withdrawal" ? t.address : t.from;
+    const wallet = other ? (walletByAddress.get(other.toLowerCase()) ?? null) : null;
     const counterpart = into && paired.has(into) ? into.label : wallet;
     marks.push({
       at: t.occurredAt,

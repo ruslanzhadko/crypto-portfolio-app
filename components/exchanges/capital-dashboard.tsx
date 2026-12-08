@@ -51,8 +51,13 @@ import {
 import { PositionsPage } from "./positions-page";
 import { capitalChartData } from "./capital-chart-data";
 import type { TransferMark } from "@/lib/portfolio/capital-transfers";
+import { formatUsd } from "@/lib/utils/format";
 
 /** Own moves are blue like a neutral note; money from or to the outside is green or red. */
+function signedUsd(value: number) {
+  return `${value > 0 ? "+" : value < 0 ? "−" : ""}${formatUsd(Math.abs(value))}`;
+}
+
 function transferColor(mark: TransferMark) {
   if (mark.own) return "#60a5fa";
   return mark.direction === "deposit" ? "#34d399" : "#f87171";
@@ -657,9 +662,14 @@ export function CapitalDashboard({
                     {history.events.map((e, i) => (
                       <li key={i}>
                         <Updated value={e.createdAt} /> · {e.label} ·{" "}
-                        {t.has(`events.${e.kind}`)
-                          ? t(`events.${e.kind}`)
-                          : e.kind}
+                        {e.kind === "RESYNCED" && e.deltaUsd !== null
+                          ? t("events.RESYNCED", {
+                              days: e.days ?? 1,
+                              amount: signedUsd(Number(e.deltaUsd)),
+                            })
+                          : t.has(`events.${e.kind}`)
+                            ? t(`events.${e.kind}`)
+                            : e.kind}
                       </li>
                     ))}
                   </ul>
