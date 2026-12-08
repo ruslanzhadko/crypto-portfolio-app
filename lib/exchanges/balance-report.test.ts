@@ -1,8 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const send = vi.hoisted(() => vi.fn(async (_chatId: string, _text: string) => 1 as number | null));
 const fetchMock = vi.hoisted(() => vi.fn());
-vi.mock("@/lib/db/prisma", () => ({ prisma: {} }));
-vi.mock("./portfolio", () => ({ getCapitalOverview: vi.fn() }));
+const db = vi.hoisted(() => {
+  const leases = new Map<string, string>();
+  return {
+    leases,
+    prisma: {
+      exchangeWorkerLease: {
+        findUnique: vi.fn(async ({ where }: { where: { name: string } }) =>
+          leases.has(where.name) ? { owner: leases.get(where.name) } : null,
+        ),
+        upsert: vi.fn(async ({ create }: { create: { name: string; owner: string } }) => {
+          leases.set(create.name, create.owner);
+        }),
+      },
+      balanceReport: { findMany: vi.fn(async () => [{ id: "r", userId: "u", chatId: "-1001", intervalMinutes: 5 }]) },
+      portfolioCapitalSnapshot: {
+        findFirst: vi.fn(async () => ({ totalUsd: { toFixed: () => "150" }, bucket: new Date(Date.parse("2026-11-27T21:55:00Z") - 86_400_000) })),
+      },
+    },
+  };
+});
+vi.mock("@/lib/db/prisma", () => ({ prisma: db.prisma }));
+vi.mock("./portfolio", () => ({
+  getCapitalOverview: vi.fn(async () => ({ walletsUsd: "100", accounts: [] })),
+}));
 vi.mock("./worker", () => ({
   connectionClient: vi.fn(async () => ({ touched: 0, adapter: { fetch: fetchMock } })),
 }));
@@ -96,5 +118,23 @@ describe("BalanceReportService", () => {
     expect(r).toMatchObject({ day: "2026-11-28", dayBase: null });
     await service.send(r, midnight + 300_000);
     expect(send.mock.calls[1]![1]).not.toContain("За сутки");
+  });
+
+  it("does not repeat the day's change after a restart just past midnight", async () => {
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "t");
+    db.leases.clear();
+    const midnight = Date.parse("2026-11-27T22:00:00Z");
+    const first = new BalanceReportService();
+    await first.reload(midnight);
+    first.tick(midnight);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]![1]).toContain("За сутки");
+    // A deploy restarts the worker five minutes later.
+    const second = new BalanceReportService();
+    await second.reload(midnight + 300_000);
+    second.tick(midnight + 300_000);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(send.mock.calls[1]![1]).not.toContain("За сутки");
+    vi.unstubAllEnvs();
   });
 });

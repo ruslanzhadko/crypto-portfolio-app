@@ -19,6 +19,11 @@ import { connectionClient } from "./worker";
 const WINDOW_MS = 30 * 60_000;
 const MIN_INTERVAL_MS = 60_000;
 const RATE_LIMIT_PAUSE_MS = 30 * 60_000;
+/**
+ * The Kyiv day whose daily change was sent, kept in the lease table (name → owner): a worker started
+ * just after midnight (a deploy at 00:05 on 09.12) has no memory of the message and sent it twice.
+ */
+const dayKey = (reportId: string) => `daily-report:${reportId}`;
 
 type Row = Prisma.ExchangeConnectionGetPayload<{ include: { wallet: true } }>;
 type Report = {
@@ -117,7 +122,8 @@ export class BalanceReportService {
           })
         : [];
       const known = this.reports.get(r.id);
-      const day = known?.day ?? kyivDay(now - WINDOW_MS);
+      let day = known?.day ?? kyivDay(now - WINDOW_MS);
+      if (day !== kyivDay(now) && (await this.dailySentOn(r.id)) === kyivDay(now)) day = kyivDay(now);
       // The window that starts a new Kyiv day: the database is awake, read the total of a day ago.
       const dayBase =
         day !== kyivDay(now) ? await this.totalDayAgo(r.userId, now) : (known?.dayBase ?? null);
@@ -139,6 +145,13 @@ export class BalanceReportService {
     }
     this.reports = next;
     console.log(`[balance-report] ${next.size} report(s)`);
+  }
+
+  private async dailySentOn(reportId: string) {
+    const row = await prisma.exchangeWorkerLease
+      .findUnique({ where: { name: dayKey(reportId) }, select: { owner: true } })
+      .catch(() => null);
+    return row?.owner ?? null;
   }
 
   private async totalDayAgo(userId: string, now: number) {
@@ -186,9 +199,21 @@ export class BalanceReportService {
     report.nextAt = now + report.intervalMs;
     const total = await this.total(report, now);
     try {
+      const daily = report.dayBase !== null;
       await sendTelegramHtml(report.chatId, formatBalanceReport(total, report.lastTotal, report.dayBase));
       report.day = kyivDay(now);
       report.dayBase = null;
+      if (daily) {
+        const at = new Date(now);
+        const expiresAt = new Date(now + 3 * 86_400_000);
+        await prisma.exchangeWorkerLease
+          .upsert({
+            where: { name: dayKey(report.id) },
+            create: { name: dayKey(report.id), owner: report.day, expiresAt, heartbeatAt: at },
+            update: { owner: report.day, expiresAt, heartbeatAt: at },
+          })
+          .catch(() => console.warn("[balance-report] daily mark not saved"));
+      }
       report.lastTotal = total;
       report.lastAt = now;
     } catch {
