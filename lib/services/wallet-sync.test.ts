@@ -14,7 +14,14 @@ const mocks = vi.hoisted(() => ({
   count: vi.fn(),
   contractIds: vi.fn(),
   fetchPrices: vi.fn(),
+  moralis: vi.fn(),
+  moralisConfigured: vi.fn(() => false),
 }));
+vi.mock("./moralis", () => ({
+  fetchEvmBalancesFromMoralis: mocks.moralis,
+  moralisConfigured: mocks.moralisConfigured,
+}));
+vi.mock("@/lib/wallets/sync-errors", () => ({ walletSyncErrorReason: () => "reason" }));
 vi.mock("./ankr", () => ({ fetchEVMBalancesFromAnkr: mocks.ankr }));
 vi.mock("./robinhood", () => ({ fetchRobinhoodBalances: mocks.robinhood }));
 vi.mock("./hyperliquid", () => ({
@@ -293,5 +300,43 @@ describe("one sync per wallet", () => {
     const result = await syncWallet("wallet", { freshForMs: 60_000 });
     expect(result).toMatchObject({ skipped: true, tokensSynced: 2, spamFiltered: 1, totalUsd: 10, syncedAt: lastSyncAt });
     expect(mocks.ankr).not.toHaveBeenCalled();
+  });
+});
+
+describe("provider fallbacks and vanished tokens", () => {
+  it("reads EVM balances from Moralis when Ankr fails and keeps X Layer", async () => {
+    mocks.ankr.mockRejectedValue(new Error("ankr down"));
+    mocks.moralisConfigured.mockReturnValue(true);
+    mocks.moralis.mockResolvedValue({ tokens: [native], unavailable: ["xlayer"] });
+    const result = await syncWallet("wallet");
+    expect(mocks.moralis).toHaveBeenCalledWith("0x123");
+    expect(result.unavailableChains).toContain("xlayer");
+    expect(mocks.deleteMany.mock.calls[0]![0].where.chainName.notIn).toContain("xlayer");
+    mocks.moralisConfigured.mockReturnValue(false);
+  });
+
+  it("reports the Ankr error when there is no fallback", async () => {
+    mocks.ankr.mockRejectedValue(new Error("ankr down"));
+    await expect(syncWallet("wallet")).rejects.toThrow("ankr down");
+  });
+
+  it("asks again when a held token is missing and keeps the fuller answer", async () => {
+    const { prisma } = await import("@/lib/db/prisma");
+    const usdc = { ...native, symbol: "USDC", name: "USD Coin", address: "0xusdc", isNative: false, chainName: "base" };
+    // stableRead's query of held tokens, then the usual reads return nothing.
+    vi.mocked(prisma.tokenBalance.findMany).mockResolvedValueOnce([
+      { chainName: "base", tokenAddress: "0xusdc", tokenSymbol: "USDC" },
+    ] as never);
+    mocks.ankr.mockResolvedValueOnce([native]).mockResolvedValueOnce([native, usdc]);
+    vi.useFakeTimers();
+    try {
+      const sync = syncWallet("wallet");
+      await vi.runAllTimersAsync();
+      await sync;
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(mocks.ankr).toHaveBeenCalledTimes(2);
+    expect(mocks.createMany.mock.calls[0]![0].data.map((t: { tokenSymbol: string }) => t.tokenSymbol)).toContain("USDC");
   });
 });

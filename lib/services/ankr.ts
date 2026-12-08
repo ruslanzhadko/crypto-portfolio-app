@@ -36,7 +36,7 @@ const ANKR_TO_CHAIN: Record<string, string> = {
 
 // Канонічна інформація про нативний токен кожного ланцюга.
 // Ankr іноді повертає неповні або неправильні назви для нативних токенів.
-const NATIVE_INFO: Record<string, { symbol: string; name: string }> = {
+export const NATIVE_INFO: Record<string, { symbol: string; name: string }> = {
   ethereum: { symbol: 'ETH', name: 'Ethereum' },
   bsc: { symbol: 'BNB', name: 'BNB Chain' },
   polygon: { symbol: 'POL', name: 'Polygon' },

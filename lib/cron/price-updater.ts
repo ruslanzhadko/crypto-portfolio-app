@@ -8,6 +8,7 @@ import { savePortfolioSnapshot } from '@/lib/services/portfolio';
 import { syncWallet } from '@/lib/services/wallet-sync';
 import { recordHoldingSnapshots } from '@/lib/portfolio/holding-snapshots';
 import { noteWalletSyncError } from '@/lib/wallets/sync-health';
+import { walletSyncBackoff } from '@/lib/wallets/sync-backoff';
 import {
   checkedPrice,
   VERIFIED_COINGECKO_IDS,
@@ -570,9 +571,11 @@ async function checkTriggers(
  */
 async function syncDueWallets(startedAt: number): Promise<number> {
   const dueBefore = new Date(Date.now() - WALLET_SYNC_INTERVAL_MS);
+  const waiting = walletSyncBackoff.waiting();
   const wallets = await prisma.wallet.findMany({
     where: {
       isActive: true,
+      ...(waiting.length ? { id: { notIn: waiting } } : {}),
       user: { isBlocked: false },
       OR: [{ lastSyncAt: null }, { lastSyncAt: { lt: dueBefore } }],
     },
@@ -589,10 +592,12 @@ async function syncDueWallets(startedAt: number): Promise<number> {
       if (!wallet) return;
       try {
         await syncWallet(wallet.id);
+        walletSyncBackoff.succeeded(wallet.id);
         synced++;
       } catch (err) {
         console.error(`[price-updater] wallet sync failed walletId=${wallet.id}`, err);
         noteWalletSyncError(err);
+        walletSyncBackoff.failed(wallet.id);
       }
     }
   }

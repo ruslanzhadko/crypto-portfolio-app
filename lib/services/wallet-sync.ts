@@ -9,6 +9,9 @@ import {
 import { fetchSolanaBalances } from "@/lib/services/helius";
 import { fetchTonBalances } from "@/lib/services/tonapi";
 import { fetchEVMBalancesFromAnkr } from "@/lib/services/ankr";
+import { fetchEvmBalancesFromMoralis, moralisConfigured } from "@/lib/services/moralis";
+import { fetchSolanaBalancesFromRpc, type KnownMint } from "@/lib/services/solana-rpc";
+import { walletSyncErrorReason } from "@/lib/wallets/sync-errors";
 import { fetchRobinhoodBalances } from "@/lib/services/robinhood";
 import {
   fetchHyperCoreBalances,
@@ -38,6 +41,11 @@ export interface SyncResult {
   totalUsd: number;
   syncedAt: Date;
 }
+
+/** Chains read by Ankr (or its Moralis fallback); the rest of an EVM wallet comes from other sources. */
+const ANKR_CHAIN_NAMES: ReadonlySet<string> = new Set([
+  "ethereum", "bsc", "polygon", "avalanche", "arbitrum", "optimism", "base", "xlayer",
+]);
 
 // Ключ для ідентифікації токена незалежно від id запису в БД
 function tokenKey(
@@ -130,11 +138,15 @@ async function runSync(walletId: string, options: SyncOptions): Promise<SyncResu
 
   // Транзакції більше не синхронізуються в БД — підтягуються live з Ankr при перегляді.
   const isEvm = wallet.network === Network.EVM;
-  const tokens = isEvm
-    ? await fetchEVMBalancesFromAnkr(wallet.address)
-    : wallet.network === Network.TON
-      ? await fetchTonBalances(wallet.address)
-      : await fetchSolanaBalances(wallet.address);
+  const covered = isEvm ? ANKR_CHAIN_NAMES : new Set([wallet.network === Network.TON ? "ton" : "solana"]);
+  const main = await stableRead(walletId, covered, () =>
+    isEvm
+      ? readEvm(wallet.address)
+      : wallet.network === Network.TON
+        ? fetchTonBalances(wallet.address).then((tokens) => ({ tokens, unavailable: [] }))
+        : readSolana(walletId, wallet.address),
+  );
+  const tokens = main.tokens;
   if (isEvm) {
     const exchangeManaged =
       exchangesEnabled(wallet.userId) &&
@@ -166,6 +178,7 @@ async function runSync(walletId: string, options: SyncOptions): Promise<SyncResu
         "[wallet-sync] HyperCore unavailable; keeping its previous balances",
       );
     const unavailableChains = [
+      ...main.unavailable,
       ...(!robinhoodSynced ? ["robinhood"] : []),
       ...(results[1]?.status === "rejected" ? ["hyperevm"] : []),
       ...(results[2]?.status === "rejected"
@@ -182,7 +195,84 @@ async function runSync(walletId: string, options: SyncOptions): Promise<SyncResu
     });
     return result;
   }
-  return saveBalances(walletId, tokens, []);
+  return saveBalances(walletId, tokens, main.unavailable);
+}
+
+type MainRead = { tokens: NormalizedToken[]; unavailable: string[] };
+
+/** Ankr; when it fails, Moralis (chains it lacks keep their stored balances). */
+async function readEvm(address: string): Promise<MainRead> {
+  try {
+    return { tokens: await fetchEVMBalancesFromAnkr(address), unavailable: [] };
+  } catch (err) {
+    if (!moralisConfigured()) throw err;
+    console.warn(`[wallet-sync] Ankr failed (${walletSyncErrorReason(err)}); reading EVM balances from Moralis`);
+    // The Ankr error is the one reported: it is the provider to fix.
+    return fetchEvmBalancesFromMoralis(address).catch(() => Promise.reject(err));
+  }
+}
+
+/** Helius; when it fails, plain Solana RPC with the names and logos already stored. */
+async function readSolana(walletId: string, address: string): Promise<MainRead> {
+  try {
+    return { tokens: await fetchSolanaBalances(address), unavailable: [] };
+  } catch (err) {
+    console.warn(`[wallet-sync] Helius failed (${walletSyncErrorReason(err)}); reading Solana balances from RPC`);
+    const stored = await prisma.tokenBalance.findMany({
+      where: { walletId, chainName: "solana", tokenAddress: { not: "" } },
+      select: { tokenAddress: true, tokenSymbol: true, tokenName: true, logoUrl: true },
+    });
+    const known = new Map<string, KnownMint>(
+      stored.map((t) => [t.tokenAddress, { symbol: t.tokenSymbol, name: t.tokenName, logoUrl: t.logoUrl }]),
+    );
+    const tokens = await fetchSolanaBalancesFromRpc(address, known).catch(() => Promise.reject(err));
+    return { tokens, unavailable: [] };
+  }
+}
+
+/** Held tokens worth at least this much must not vanish on one provider answer. */
+export const VANISH_MIN_USD = 25;
+const RECHECK_DELAY_MS = 2_000;
+
+/**
+ * Providers sometimes answer without part of a wallet (a chain or a page missing). The sync replaces
+ * every stored token, so that would show as a sudden loss. When tokens the wallet held (worth
+ * $VANISH_MIN_USD or more) are missing, the provider is asked once more and the answer that keeps
+ * more of them is used; a real transfer is missing from both answers and is saved as usual.
+ */
+async function stableRead(
+  walletId: string,
+  covered: ReadonlySet<string>,
+  read: () => Promise<MainRead>,
+  wait: (ms: number) => Promise<unknown> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<MainRead> {
+  const first = await read();
+  const held = await prisma.tokenBalance.findMany({
+    where: {
+      walletId,
+      chainName: { in: [...covered] },
+      isSpam: false,
+      isHidden: false,
+      usdValue: { gte: VANISH_MIN_USD },
+    },
+    select: { chainName: true, tokenAddress: true, tokenSymbol: true },
+  });
+  const missing = (r: MainRead) => {
+    const got = new Set(r.tokens.map((t) => tokenKey(t.chainName, t.address, t.symbol)));
+    // A chain listed as unavailable keeps its stored balances anyway.
+    return held.filter(
+      (h) => !r.unavailable.includes(h.chainName) && !got.has(tokenKey(h.chainName, h.tokenAddress, h.tokenSymbol)),
+    ).length;
+  };
+  const lost = missing(first);
+  if (!lost) return first;
+  await wait(RECHECK_DELAY_MS);
+  const second = await read().catch(() => null);
+  const choice = second && missing(second) < lost ? second : first;
+  console.warn(
+    `[wallet-sync] ${lost} held token(s) missing from the provider answer; re-read ${second ? `kept ${missing(choice)} missing` : "failed"}`,
+  );
+  return choice;
 }
 
 async function saveBalances(
