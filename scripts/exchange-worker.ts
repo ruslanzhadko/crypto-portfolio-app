@@ -24,6 +24,7 @@ import { prepareWalletConnections } from "../lib/exchanges/wallet-schema";
 import { createActivityClient } from "../lib/exchanges/activity-client";
 import {
   createWalletSyncClient,
+  noteDeposit,
   takeDueDeposits,
 } from "../lib/exchanges/deposit-watch";
 import {
@@ -67,6 +68,8 @@ async function main() {
   // A likely deposit or withdrawal: have the web app sync wallets now, not in up to 4 hours.
   const requestWalletSyncs = async () => {
     if (!walletSync) return;
+    // 23:55 Kyiv: fresh wallets for the point that closes the day and its charts.
+    for (const userId of balances.takePrepares()) noteDeposit(userId, null);
     for (const d of takeDueDeposits()) {
       const ok = await walletSync.request(d.userId, d.walletId);
       if (ok) balances.walletsChanged(d.userId);
@@ -243,6 +246,8 @@ async function main() {
       }
     }
   } finally {
+    // Points gathered since the last window, so a deploy does not cut a hole in today's chart.
+    await balances.savePoints().catch(() => {});
     clearInterval(heartbeat);
     clearInterval(alive);
     await unlink(ALIVE_FILE).catch(() => {});

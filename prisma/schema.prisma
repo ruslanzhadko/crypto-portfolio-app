@@ -520,7 +520,22 @@ model BalanceReport {
   enabled Boolean @default(true)
   createdAt DateTime @default(now())
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  days BalanceReportDay[]
   @@unique([userId, chatId])
+}
+
+/// The totals a balance report counted during one Kyiv day, for the day / week / month charts
+/// (lib/exchanges/balance-charts). Written in the :00/:30 windows only, while the database is awake.
+model BalanceReportDay {
+  id String @id @default(cuid())
+  reportId String
+  /// Kyiv calendar day, e.g. 2026-12-09.
+  day String
+  /// [[epochMs, totalUsd, ok], ...]; ok = 0 when a read failed or a wallet sync was still running.
+  points Json
+  updatedAt DateTime @updatedAt
+  report BalanceReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  @@unique([reportId, day])
 }
 
 model CapitalEvent {

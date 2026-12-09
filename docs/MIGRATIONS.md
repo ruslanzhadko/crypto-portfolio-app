@@ -70,7 +70,7 @@
 
 Применены (файлы в `prisma/`): `exchange-transfers.sql` 22.10, `holding-series.sql` 23.10, `transfers-from.sql`
 25.10, `position-alerts.sql` 27.10, `ton-network.sql` и `closed-trades.sql` 29.10, `closed-trade-excluded.sql`
-30.10. В production есть резервная таблица `PortfolioCapitalSnapshot_backup_…` (23.10) — не трогать.
+30.10, `balance-report-days.sql` 09.12. В production есть резервная таблица `PortfolioCapitalSnapshot_backup_…` (23.10) — не трогать.
 
 **Демо-аккаунт** (`/demo`): данные создаёт `scripts/demo-seed.ts --yes` (только записи
 `demo@cryptoportfolio.demo`), печатает `DEMO_USER_ID` — его нужно добавить в `web.env`, `exchange-production.env`

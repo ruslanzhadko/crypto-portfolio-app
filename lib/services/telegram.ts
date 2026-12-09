@@ -152,6 +152,30 @@ export async function sendTelegramHtml(chatId: string, text: string): Promise<nu
   return sendMessage({ chatId, text, parseMode: 'HTML' });
 }
 
+/** Sends a PNG with an HTML caption (balance charts); returns the message id. */
+export async function sendTelegramPhoto(chatId: string, png: Buffer, caption: string): Promise<number | null> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  if (!token) throw new TelegramError('TELEGRAM_BOT_TOKEN не установлен');
+  const form = new FormData();
+  form.append('chat_id', chatId);
+  form.append('caption', caption);
+  form.append('parse_mode', 'HTML');
+  form.append('photo', new Blob([new Uint8Array(png)], { type: 'image/png' }), 'balance.png');
+  let data: TelegramResponse;
+  try {
+    ({ data } = await axios.post<TelegramResponse>(`https://api.telegram.org/bot${token}/sendPhoto`, form, {
+      timeout: 30000,
+    }));
+  } catch (error) {
+    const description = axios.isAxiosError(error)
+      ? (error.response?.data as TelegramResponse | undefined)?.description
+      : undefined;
+    throw new TelegramError(description ?? 'Telegram временно недоступен. Повторите попытку позже.');
+  }
+  if (!data.ok) throw new TelegramError(data.description ?? 'sendPhoto failed');
+  return data.result?.message_id ?? null;
+}
+
 /** Replaces the text of a sent message; the same text again is not an error. */
 export async function editTelegramHtml(chatId: string, messageId: number, text: string): Promise<void> {
   try {

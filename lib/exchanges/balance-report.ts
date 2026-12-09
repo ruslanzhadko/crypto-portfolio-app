@@ -7,6 +7,7 @@ import { D, sum } from "./decimal";
 import { getCapitalOverview } from "./portfolio";
 import { safeError, type SyncResult } from "./types";
 import { connectionClient } from "./worker";
+import { kyivDay, kyivMidnight, kyivMinutes, loadDay, saveDay, sendPeriodCharts, type Point } from "./balance-charts";
 
 /**
  * Total balance in a Telegram chat or channel every few minutes (BalanceReport rows).
@@ -16,6 +17,10 @@ import { connectionClient } from "./worker";
  * straight from each exchange and kept in memory; nothing is written. Wallet value is read again
  * before a message while the database is awake anyway: the user is on the site, or a wallet sync was
  * just requested after a transfer (else money moved from a wallet to an exchange counts twice).
+ *
+ * Charts: every total is kept as a point of the Kyiv day and saved in the :00/:30 windows. At 23:55
+ * the wallets are synced; the midnight message re-reads them, retries failed exchange reads and closes
+ * the day: a chart of the day (and of the week on Sunday, the month on its last day) goes to the chat.
  */
 const WINDOW_MS = 30 * 60_000;
 const MIN_INTERVAL_MS = 60_000;
@@ -27,6 +32,14 @@ export const WALLET_SYNC_SETTLE_MS = 60_000;
  * just after midnight (a deploy at 00:05 on 09.12) has no memory of the message and sent it twice.
  */
 const dayKey = (reportId: string) => `daily-report:${reportId}`;
+/** The last Kyiv day whose charts were sent. */
+const chartKey = (reportId: string) => `balance-chart:${reportId}`;
+/** Wallets are synced this many minutes after midnight's eve (23:55), before the day closes. */
+const PREPARE_MINUTE = 23 * 60 + 55;
+/** The first total after midnight closes the day only if it came this soon after it. */
+const CLOSE_GRACE_MS = 15 * 60_000;
+/** A failed exchange read for the closing point is tried again after this pause. */
+const CLOSE_RETRY_MS = 3_000;
 
 type Row = Prisma.ExchangeConnectionGetPayload<{ include: { wallet: true } }>;
 type Report = {
@@ -47,6 +60,12 @@ type Report = {
   dayBase: string | null;
   /** A wallet sync was requested: re-read the wallet value from then on (messages wait for it). */
   walletsDueAt?: number;
+  /** Totals of `pointsDay` (Kyiv) for the charts; `saved` of them are in the database. */
+  points: Point[];
+  pointsDay: string;
+  saved: number;
+  /** Kyiv day whose pre-midnight wallet sync was requested. */
+  prepDay?: string;
 };
 
 type Overview = Awaited<ReturnType<typeof getCapitalOverview>>;
@@ -90,13 +109,13 @@ export function formatBalanceReport(total: string, previous: string | null, dayB
   return lines.join("\n");
 }
 
-/** Calendar day in Kyiv, e.g. 2026-11-28. */
-export const kyivDay = (at: number) => new Date(at).toLocaleDateString("en-CA", { timeZone: "Europe/Kyiv" });
+export { kyivDay };
 
 export class BalanceReportService {
   private reports = new Map<string, Report>();
   private loadedWindow = -1;
   private busy = false;
+  private prepares = new Set<string>();
   /** The database was read outside the 30-minute window: an idle worker closes the pool after it. */
   private touched = false;
   /** Connections that hit a rate limit are not read live until then. */
@@ -110,6 +129,7 @@ export class BalanceReportService {
     const window = Math.floor(now / WINDOW_MS);
     if (window === this.loadedWindow) return false;
     this.loadedWindow = window;
+    await this.savePoints();
     await this.reload(now);
     return true;
   }
@@ -156,17 +176,67 @@ export class BalanceReportService {
         day,
         dayBase,
         walletsDueAt: known?.walletsDueAt,
+        ...(known ? { points: known.points, pointsDay: known.pointsDay, saved: known.saved, prepDay: known.prepDay } : await this.startPoints(r.id, now)),
       });
     }
     this.reports = next;
     console.log(`[balance-report] ${next.size} report(s)`);
   }
 
-  private async dailySentOn(reportId: string) {
+  private dailySentOn(reportId: string) {
+    return this.readMark(dayKey(reportId));
+  }
+
+  private async readMark(name: string) {
     const row = await prisma.exchangeWorkerLease
-      .findUnique({ where: { name: dayKey(reportId) }, select: { owner: true } })
+      .findUnique({ where: { name }, select: { owner: true } })
       .catch(() => null);
     return row?.owner ?? null;
+  }
+
+  private async writeMark(name: string, owner: string, now: number) {
+    const at = new Date(now);
+    const expiresAt = new Date(now + 40 * 86_400_000);
+    await prisma.exchangeWorkerLease
+      .upsert({
+        where: { name },
+        create: { name, owner, expiresAt, heartbeatAt: at },
+        update: { owner, expiresAt, heartbeatAt: at },
+      })
+      .catch(() => console.warn(`[balance-report] mark ${name.split(":")[0]} not saved`));
+  }
+
+  /**
+   * Points after a start: today's saved ones; yesterday's instead when its charts are still due (a
+   * restart around midnight), so the next message closes that day first.
+   */
+  private async startPoints(reportId: string, now: number) {
+    const today = kyivDay(now);
+    const yesterday = kyivDay(kyivMidnight(today) - 1);
+    const sent = await this.readMark(chartKey(reportId));
+    const day = sent !== null && sent < yesterday && now - kyivMidnight(today) < CLOSE_GRACE_MS ? yesterday : today;
+    const points = (await loadDay(reportId, day).catch(() => null)) ?? [];
+    return { points, pointsDay: day, saved: points.length };
+  }
+
+  /** Writes the points gathered since the last window; called while the database is awake. */
+  async savePoints() {
+    for (const r of this.reports.values()) {
+      if (r.points.length === r.saved) continue;
+      try {
+        await saveDay(r.id, r.pointsDay, r.points);
+        r.saved = r.points.length;
+      } catch {
+        console.warn("[balance-chart] points not saved");
+      }
+    }
+  }
+
+  /** Users whose wallets should be synced before their day closes; each is handed out once a day. */
+  takePrepares() {
+    const users = [...this.prepares];
+    this.prepares.clear();
+    return users;
   }
 
   private async totalDayAgo(userId: string, now: number) {
@@ -197,6 +267,13 @@ export class BalanceReportService {
    * database is in use for this user anyway (they are on the site), so the wallet value is re-read.
    */
   tick(now = Date.now(), awake: (userId: string) => boolean = () => false) {
+    const today = kyivDay(now);
+    if (kyivMinutes(now) >= PREPARE_MINUTE)
+      for (const r of this.reports.values())
+        if (r.prepDay !== today) {
+          r.prepDay = today;
+          this.prepares.add(r.userId);
+        }
     if (this.busy) return;
     // A message due while a wallet sync runs waits for it instead of counting the money twice.
     const due = [...this.reports.values()].filter(
@@ -209,29 +286,48 @@ export class BalanceReportService {
     });
   }
 
-  async total(report: Report, now = Date.now()) {
+  /**
+   * Wallets plus each exchange read live (stored equity where a read fails). `ok`: every exchange
+   * answered. `retry`: failed reads are tried once more (the point that closes a day).
+   */
+  async total(report: Report, now = Date.now(), retry = false) {
     const values = new Map(report.stored);
-    await Promise.allSettled(
-      report.live.map(async (row) => {
-        if ((this.pausedUntil.get(row.id) ?? 0) > now) return;
-        try {
-          const client = await connectionClient(row);
-          client.touched = now;
-          const value = liveEquity(row, await client.adapter.fetch(true));
-          if (value !== null) values.set(row.id, value);
-        } catch (error) {
-          const code = safeError(error);
-          if (code === "RATE_LIMIT") this.pausedUntil.set(row.id, now + RATE_LIMIT_PAUSE_MS);
-          console.warn(`[balance-report] ${row.exchange} read failed: ${code}`);
-        }
-      }),
-    );
-    return new D(report.walletsUsd).plus(sum([...values.values()])).toFixed();
+    const read = (rows: Row[]) =>
+      Promise.all(
+        rows.map(async (row) => {
+          if ((this.pausedUntil.get(row.id) ?? 0) > now) return row;
+          try {
+            const client = await connectionClient(row);
+            client.touched = now;
+            const value = liveEquity(row, await client.adapter.fetch(true));
+            if (value === null) return row;
+            values.set(row.id, value);
+            return null;
+          } catch (error) {
+            const code = safeError(error);
+            if (code === "RATE_LIMIT") this.pausedUntil.set(row.id, now + RATE_LIMIT_PAUSE_MS);
+            console.warn(`[balance-report] ${row.exchange} read failed: ${code}`);
+            return row;
+          }
+        }),
+      ).then((rows) => rows.filter((row): row is Row => row !== null));
+    let failed = await read(report.live);
+    if (retry && failed.length) {
+      await new Promise((resolve) => setTimeout(resolve, CLOSE_RETRY_MS));
+      failed = await read(failed.filter((row) => (this.pausedUntil.get(row.id) ?? 0) <= now));
+    }
+    return {
+      total: new D(report.walletsUsd).plus(sum([...values.values()])).toFixed(),
+      ok: failed.length === 0,
+    };
   }
 
   async send(report: Report, now = Date.now(), awake = false) {
     report.nextAt = now + report.intervalMs;
-    if (awake || (report.walletsDueAt !== undefined && report.walletsDueAt <= now)) {
+    const today = kyivDay(now);
+    // The first total of a new Kyiv day closes the previous one: read everything as fresh as possible.
+    const closing = report.pointsDay !== today ? report.pointsDay : null;
+    if (awake || closing || (report.walletsDueAt !== undefined && report.walletsDueAt <= now)) {
       this.touched = true;
       try {
         const overview = await getCapitalOverview(report.userId, { relaxed: true });
@@ -243,7 +339,7 @@ export class BalanceReportService {
         console.warn("[balance-report] wallet value not refreshed");
       }
     }
-    const total = await this.total(report, now);
+    const { total, ok } = await this.total(report, now, closing !== null);
     try {
       const daily = report.dayBase !== null;
       await sendTelegramHtml(report.chatId, formatBalanceReport(total, report.lastTotal, report.dayBase));
@@ -265,5 +361,25 @@ export class BalanceReportService {
     } catch {
       console.warn("[balance-report] message not sent");
     }
+    const point = { t: now, v: Number(total), ok };
+    if (closing) await this.closeDay(report, closing, point, now);
+    report.points.push(point);
+  }
+
+  /** Saves the finished day and sends its charts once (a mark in the lease table survives restarts). */
+  private async closeDay(report: Report, day: string, point: Point, now: number) {
+    this.touched = true;
+    const midnight = kyivMidnight(kyivDay(now));
+    const points = report.points;
+    if (now - midnight <= CLOSE_GRACE_MS) points.push({ ...point, t: midnight });
+    await saveDay(report.id, day, points).catch(() => console.warn("[balance-chart] day not saved"));
+    report.pointsDay = kyivDay(now);
+    report.points = (await loadDay(report.id, report.pointsDay).catch(() => null)) ?? [];
+    report.saved = report.points.length;
+    const sent = await this.readMark(chartKey(report.id));
+    if (sent !== null && sent >= day) return;
+    const count = await sendPeriodCharts(report, day, points);
+    if (count) await this.writeMark(chartKey(report.id), day, now);
+    console.log(`[balance-chart] ${count} chart(s) sent for ${day}`);
   }
 }

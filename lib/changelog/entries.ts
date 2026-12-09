@@ -15,24 +15,27 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     date: "2026-12-09",
     title: {
-      ru: "Быстрее после открытия, надёжнее кошельки",
-      uk: "Швидше після відкриття, надійніші гаманці",
-      en: "Faster on open, more reliable wallets",
+      ru: "Графики баланса в Telegram, быстрее после открытия",
+      uk: "Графіки балансу в Telegram, швидше після відкриття",
+      en: "Balance charts in Telegram, faster on open",
     },
     items: {
       ru: [
+        "Сводка баланса в Telegram присылает график за день после полуночи, за неделю по воскресеньям и за календарный месяц в его последний день. Перед отправкой данные перепроверяются, сбои чтения и переводы между своими счетами сглаживаются.",
         "После открытия сайта балансы бирж начинают обновляться сразу, а не через полминуты.",
         "Перевод со своего кошелька на свою биржу больше не учитывается дважды в сводке баланса в Telegram.",
         "Если основной провайдер данных о кошельках недоступен, балансы читаются через запасной, а токены не пропадают из портфеля.",
         "Несуществующие страницы и ошибки показываются понятной страницей на вашем языке с кнопкой повтора.",
       ],
       uk: [
+        "Зведення балансу в Telegram надсилає графік за день після півночі, за тиждень щонеділі та за календарний місяць у його останній день. Перед надсиланням дані перевіряються, збої читання та перекази між своїми рахунками згладжуються.",
         "Після відкриття сайту баланси бірж починають оновлюватися одразу, а не через пів хвилини.",
         "Переказ зі свого гаманця на свою біржу більше не враховується двічі у зведенні балансу в Telegram.",
         "Якщо основний провайдер даних про гаманці недоступний, баланси читаються через запасний, а токени не зникають з портфеля.",
         "Неіснуючі сторінки та помилки показуються зрозумілою сторінкою вашою мовою з кнопкою повтору.",
       ],
       en: [
+        "The Telegram balance report sends a chart of the day after midnight, of the week on Sundays and of the calendar month on its last day. Data is rechecked before sending; failed reads and transfers between your own accounts are smoothed out.",
         "Exchange balances start refreshing as soon as you open the site, not half a minute later.",
         "A transfer from your own wallet to your own exchange is no longer counted twice in the Telegram balance report.",
         "When the main wallet data provider is down, balances are read from a backup one and tokens no longer drop out of the portfolio.",

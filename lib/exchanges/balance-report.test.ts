@@ -28,6 +28,15 @@ vi.mock("./portfolio", () => ({
 vi.mock("./worker", () => ({
   connectionClient: vi.fn(async () => ({ touched: 0, adapter: { fetch: fetchMock } })),
 }));
+const charts = vi.hoisted(() => ({
+  sendPeriodCharts: vi.fn(async () => 1),
+  loadDay: vi.fn(async () => null),
+  saveDay: vi.fn(async () => {}),
+}));
+vi.mock("./balance-charts", async (original) => ({
+  ...(await original<typeof import("./balance-charts")>()),
+  ...charts,
+}));
 vi.mock("@/lib/services/telegram", async (original) => ({
   ...(await original<typeof import("@/lib/services/telegram")>()),
   sendTelegramHtml: send,
@@ -75,6 +84,7 @@ describe("BalanceReportService", () => {
   beforeEach(() => {
     send.mockClear();
     fetchMock.mockReset();
+    for (const mock of Object.values(charts)) mock.mockClear();
   });
   const report = () => ({
     id: "r",
@@ -92,6 +102,9 @@ describe("BalanceReportService", () => {
     lastAt: null as number | null,
     day: "2026-11-28",
     dayBase: null as string | null,
+    points: [] as { t: number; v: number; ok: boolean }[],
+    pointsDay: "1970-01-01",
+    saved: 0,
   });
 
   it("adds live exchange equity to the wallets and keeps the stored value where a read fails", async () => {
@@ -162,6 +175,53 @@ describe("BalanceReportService", () => {
     service.tick(t + 61_000);
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
     expect(send.mock.calls[0]![1]).toContain("<b>$60.00</b>");
+    vi.unstubAllEnvs();
+  });
+
+  it("closes the day with a fresh total at midnight and sends its charts once", async () => {
+    fetchMock.mockResolvedValue(result(account("50")));
+    db.leases.clear();
+    const service = new BalanceReportService();
+    const midnight = Date.parse("2026-11-27T22:00:00Z");
+    const r = { ...report(), live: [row("a")], pointsDay: "2026-11-27", points: [{ t: midnight - 300_000, v: 190, ok: true }] };
+    await service.send(r, midnight + 60_000);
+    // Wallets are re-read (stored equity cleared), the closing total is the day's last point, at midnight; the day's points are saved.
+    expect(charts.saveDay).toHaveBeenCalledWith("r", "2026-11-27", [
+      { t: midnight - 300_000, v: 190, ok: true },
+      { t: midnight, v: 150, ok: true },
+    ]);
+    expect(charts.sendPeriodCharts).toHaveBeenCalledTimes(1);
+    expect(r.pointsDay).toBe("2026-11-28");
+    expect(r.points).toEqual([{ t: midnight + 60_000, v: 150, ok: true }]);
+    // A second close of the same day (a restart) sends nothing.
+    await service.send({ ...r, pointsDay: "2026-11-27", points: [] }, midnight + 120_000);
+    expect(charts.sendPeriodCharts).toHaveBeenCalledTimes(1);
+  });
+
+  it("marks a total with a failed exchange read and retries it for the closing point", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    fetchMock.mockRejectedValueOnce(new ExchangeError("UNAVAILABLE")).mockResolvedValueOnce(result(account("75")));
+    const service = new BalanceReportService();
+    const r = { ...report(), live: [row("a")] };
+    const closing = service.total(r, 1000, true);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(await closing).toEqual({ total: "205", ok: true });
+    vi.useRealTimers();
+    fetchMock.mockRejectedValueOnce(new ExchangeError("UNAVAILABLE"));
+    expect(await service.total(r, 2000)).toEqual({ total: "180", ok: false });
+  });
+
+  it("asks for a wallet sync once at 23:55 Kyiv", async () => {
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "t");
+    const service = new BalanceReportService();
+    const eve = Date.parse("2026-11-27T21:55:00Z");
+    await service.reload(eve - 600_000);
+    service.tick(eve - 600_000);
+    expect(service.takePrepares()).toEqual([]);
+    service.tick(eve + 1000);
+    expect(service.takePrepares()).toEqual(["u"]);
+    service.tick(eve + 120_000);
+    expect(service.takePrepares()).toEqual([]);
     vi.unstubAllEnvs();
   });
 });
