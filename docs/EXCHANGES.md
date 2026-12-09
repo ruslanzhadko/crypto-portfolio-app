@@ -109,7 +109,7 @@ EXCHANGE_WORKER_PUBLIC_IP=<фиксированный исходящий IP work
 ```dotenv
 # Сайт (web.env) и worker — одинаковое значение, минимум 32 символа
 EXCHANGE_WORKER_SIGNAL_SECRET=<случайная строка>
-# Только worker: адрес сайта внутри VM (10 с при зрителях, иначе 30 с; без БД)
+# Только worker: адрес сайта внутри VM (10 с при зрителях, иначе long poll до 25 с; без БД)
 EXCHANGE_ACTIVITY_URL=http://web:3000/api/worker/activity
 ```
 

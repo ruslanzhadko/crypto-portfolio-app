@@ -26,7 +26,11 @@ import {
   createWalletSyncClient,
   takeDueDeposits,
 } from "../lib/exchanges/deposit-watch";
-import { ACTIVITY_IDLE_POLL_MS, nextIdleSlot } from "../lib/exchanges/config";
+import {
+  ACTIVITY_IDLE_POLL_MS,
+  ACTIVITY_LONG_POLL_MS,
+  nextIdleSlot,
+} from "../lib/exchanges/config";
 
 const ACTIVE_HEARTBEAT_MS = 20_000;
 // Private to the worker (owned by its user in the image), not the shared temp directory.
@@ -158,9 +162,15 @@ async function main() {
     await writeAlive();
     alive = setInterval(() => void writeAlive(), 15_000);
     while (!stopping) {
+      const cycleStart = Date.now();
       try {
         if (activity) {
-          const current = await activity.poll();
+          // Idle: the site holds this request until someone opens it (never past the next slot).
+          const wait =
+            fast || !idleWakeAt
+              ? 0
+              : Math.max(0, Math.min(ACTIVITY_LONG_POLL_MS, idleWakeAt - Date.now()));
+          const current = await activity.poll(Date.now(), wait);
           const arrived = [...current].filter((id) => !viewers.has(id));
           viewers = current;
           if (arrived.length) {
@@ -210,8 +220,15 @@ async function main() {
           // Close pooled connections so they cannot keep the compute awake.
           await prisma.$disconnect();
         }
+        // The long poll above already took part of the idle interval.
         await sleep(
-          Math.max(0, Math.min(ACTIVITY_IDLE_POLL_MS, idleWakeAt - Date.now())),
+          Math.max(
+            0,
+            Math.min(
+              ACTIVITY_IDLE_POLL_MS - (Date.now() - cycleStart),
+              idleWakeAt - Date.now(),
+            ),
+          ),
         );
       } catch {
         console.error(

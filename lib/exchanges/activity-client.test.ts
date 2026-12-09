@@ -48,6 +48,36 @@ describe("worker activity client", () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it("long-polls while idle once the site's clock is known", async () => {
+    const fetchImpl = vi.fn(async (_url: string) => ({
+      ok: true,
+      json: async () => ({ users: [], serverTime: 777 }),
+    }));
+    const client = createActivityClient(env, fetchImpl as unknown as typeof fetch)!;
+    // First answer has no clock yet: an ordinary request.
+    await client.poll(0, 25_000);
+    expect(fetchImpl.mock.calls[0]![0]).toBe(env.EXCHANGE_ACTIVITY_URL);
+    // A long poll is never throttled and is capped at 25 s.
+    await client.poll(1_000, 60_000);
+    const target = new URL(fetchImpl.mock.calls[1]![0]);
+    expect(target.searchParams.get("wait")).toBe("25000");
+    expect(target.searchParams.get("after")).toBe("777");
+    // Without a wait the idle throttle still applies.
+    await client.poll(2_000);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not long-poll while someone is watching", async () => {
+    const fetchImpl = vi.fn(async (_url: string) => ({
+      ok: true,
+      json: async () => ({ users: ["a"], serverTime: 5 }),
+    }));
+    const client = createActivityClient(env, fetchImpl as unknown as typeof fetch)!;
+    await client.poll(0);
+    await client.poll(11_000, 25_000);
+    expect(fetchImpl.mock.calls[1]![0]).toBe(env.EXCHANGE_ACTIVITY_URL);
+  });
+
   it("hands out each position view request once", async () => {
     const view = { id: "r1", userId: "u", chatId: 1, messageId: 2, at: 100_000 };
     const fetchImpl = vi.fn(async () => ({

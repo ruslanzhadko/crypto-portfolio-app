@@ -160,8 +160,10 @@ VPS: background service ── REST/WebSocket ──► биржи, Telegram, ц
 
 - Сигнал: API бирж/дашборда/кошельков отмечают пользователя в кэше сайта (`getCache`; без Vercel — память процесса)
   (`lib/exchanges/activity.ts`, не чаще раза в минуту, срок 10 минут). Worker читает
-  (раз в 10 с при зрителях, иначе раз в 30 с; middleware на `/api/worker/*` не запускается) `GET /api/worker/activity`
-  (Bearer `EXCHANGE_WORKER_SIGNAL_SECRET`) — с 06.12 внутри VM, `http://web:3000`.
+  (раз в 10 с при зрителях; middleware на `/api/worker/*` не запускается) `GET /api/worker/activity`
+  (Bearer `EXCHANGE_WORKER_SIGNAL_SECRET`) — с 06.12 внутри VM, `http://web:3000`. В простое — long poll
+  (`?wait=25000&after=<serverTime>`): сайт держит запрос до прихода нового зрителя (событие в памяти процесса,
+  без БД), так что синхронизация начинается сразу после открытия сайта, а не через до 30 с.
 - Появившемуся зрителю задания переносятся на «сейчас» (кроме заданий в backoff).
 - В простое — одно окно в :00/:30: heartbeat с долгим сроком, обслуживание, все задания,
   снимки капитала, затем `prisma.$disconnect()`. Между окнами — 0 SQL-запросов (замер на

@@ -5,12 +5,17 @@ import { readPositionAlertsVersion } from "@/lib/positions/signal";
 import { readPositionViews } from "@/lib/positions/view-requests";
 import {
   readExchangeActivity,
+  waitForArrival,
   workerSignalAuthorized,
 } from "@/lib/exchanges/activity";
+import { ACTIVITY_LONG_POLL_MS } from "@/lib/exchanges/config";
 
 export const dynamic = "force-dynamic";
 
-/** Polled by the exchange worker; reads only the Runtime Cache, never the database. */
+/**
+ * Polled by the exchange worker; reads only the Runtime Cache, never the database.
+ * `?wait=<ms>&after=<serverTime>`: held open until a viewer arrives after `after` (at most 25 s).
+ */
 export async function GET(req: NextRequest) {
   const headers = { "Cache-Control": "private, no-store" };
   if (!workerSignalAuthorized(req.headers.get("authorization")))
@@ -19,6 +24,11 @@ export async function GET(req: NextRequest) {
       { status: 401, headers },
     );
   try {
+    const params = req.nextUrl.searchParams;
+    const wait = Math.min(ACTIVITY_LONG_POLL_MS, Math.max(0, Number(params.get("wait")) || 0));
+    const after = Number(params.get("after"));
+    if (wait > 0 && Number.isFinite(after) && after > 0)
+      await waitForArrival(after, wait, req.signal);
     const now = Date.now();
     const [activity, feedUntil, triggersVersion, positionAlertsVersion, positionViews] =
       await Promise.all([

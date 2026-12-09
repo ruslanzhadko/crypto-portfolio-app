@@ -14,6 +14,7 @@ import {
   markExchangeActivity,
   pruneActivity,
   readExchangeActivity,
+  waitForArrival,
   withinActivityGrace,
   workerSignalAuthorized,
 } from "./activity";
@@ -50,6 +51,24 @@ describe("exchange activity signal", () => {
     expect(Object.keys(await readExchangeActivity(t0 + 3_600_000))).toEqual(
       [],
     );
+  });
+
+  it("wakes a waiting worker poll when a new viewer arrives", async () => {
+    const t0 = 50_000_000;
+    // Nobody arrived after t0: the wait times out (or ends on abort).
+    expect(await waitForArrival(t0, 10)).toBe(false);
+    const aborted = new AbortController();
+    aborted.abort();
+    expect(await waitForArrival(t0, 10_000, aborted.signal)).toBe(false);
+    const waiting = waitForArrival(t0, 10_000);
+    await markExchangeActivity("arriving", t0 + 1_000);
+    expect(await waiting).toBe(true);
+    // An arrival before the poll started ends it at once.
+    expect(await waitForArrival(t0 + 500, 10_000)).toBe(true);
+    // A returning viewer already in the signal is not an arrival.
+    const later = waitForArrival(t0 + 2_000, 20);
+    await markExchangeActivity("arriving", t0 + 70_000);
+    expect(await later).toBe(false);
   });
 
   it("gives a short grace period after a viewer arrives", () => {

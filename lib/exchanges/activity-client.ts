@@ -1,12 +1,21 @@
-import { ACTIVITY_IDLE_POLL_MS, ACTIVITY_POLL_MS, ACTIVITY_TTL_MS } from "./config";
+import {
+  ACTIVITY_IDLE_POLL_MS,
+  ACTIVITY_LONG_POLL_MS,
+  ACTIVITY_POLL_MS,
+  ACTIVITY_TTL_MS,
+} from "./config";
 import {
   parseViewRequests,
   type PositionViewRequest,
 } from "../positions/view-requests";
 
 export type ActivityClient = {
-  /** Current viewers; polls the web app every ACTIVITY_POLL_MS with viewers, else every ACTIVITY_IDLE_POLL_MS. */
-  poll(now?: number): Promise<Set<string>>;
+  /**
+   * Current viewers; polls the web app every ACTIVITY_POLL_MS with viewers, else every
+   * ACTIVITY_IDLE_POLL_MS. With nobody watching and `maxWaitMs` > 0 the request is held open by
+   * the site until a viewer arrives (long poll), so it is sent on every call.
+   */
+  poll(now?: number, maxWaitMs?: number): Promise<Set<string>>;
   isActive(userId: string): boolean;
   /** Moment position alert settings last changed, from the same response; null when unknown. */
   positionAlertsVersion(): number | null;
@@ -38,6 +47,8 @@ export function createActivityClient(
   let polledAt = Number.NEGATIVE_INFINITY;
   let failures = 0;
   let alertsVersion: number | null = null;
+  // The site's clock at the last answer: a viewer who arrived after it ends the next long poll.
+  let serverTime: number | null = null;
   // Requests stay in the response until they expire: each is handed out once.
   let views: PositionViewRequest[] = [];
   let handedOut = new Set<string>();
@@ -48,14 +59,26 @@ export function createActivityClient(
   };
 
   return {
-    async poll(now = Date.now()) {
-      const every = active(now).size ? ACTIVITY_POLL_MS : ACTIVITY_IDLE_POLL_MS;
-      if (now - polledAt < every) return active(now);
+    async poll(now = Date.now(), maxWaitMs = 0) {
+      const watched = active(now).size > 0;
+      const wait =
+        !watched && serverTime !== null
+          ? Math.min(ACTIVITY_LONG_POLL_MS, Math.max(0, Math.floor(maxWaitMs)))
+          : 0;
+      const every = watched ? ACTIVITY_POLL_MS : ACTIVITY_IDLE_POLL_MS;
+      if (!wait && now - polledAt < every) return active(now);
       polledAt = now;
       try {
-        const res = await fetchImpl(url, {
+        let target = url;
+        if (wait) {
+          const u = new URL(url);
+          u.searchParams.set("wait", String(wait));
+          u.searchParams.set("after", String(serverTime));
+          target = u.toString();
+        }
+        const res = await fetchImpl(target, {
           headers,
-          signal: AbortSignal.timeout(5000),
+          signal: AbortSignal.timeout(5000 + wait),
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const body: unknown = await res.json();
@@ -68,6 +91,8 @@ export function createActivityClient(
             : null;
         if (!users) throw new Error("Malformed activity response");
         for (const id of users) seen.set(id, now);
+        const at = (body as { serverTime?: unknown }).serverTime;
+        serverTime = typeof at === "number" ? at : null;
         const version = (body as { positionAlertsVersion?: unknown }).positionAlertsVersion;
         alertsVersion = typeof version === "number" ? version : null;
         views = parseViewRequests((body as { positionViews?: unknown }).positionViews, now);

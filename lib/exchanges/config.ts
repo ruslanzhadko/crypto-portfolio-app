@@ -24,6 +24,8 @@ export const ACTIVITY_TTL_MS = 10 * 60_000;
 export const ACTIVITY_POLL_MS = 10_000;
 /** With no viewers the signal is read less often: each read is a Vercel function invocation. */
 export const ACTIVITY_IDLE_POLL_MS = 30_000;
+/** Longest an idle poll is held open by the site: it answers at once when a viewer arrives. */
+export const ACTIVITY_LONG_POLL_MS = 25_000;
 const STALE_FUTURES_MS = 90_000;
 const STALE_SPOT_MS = 300_000;
 const IDLE_STALE_MS = IDLE_SYNC_MS + 10 * 60_000;

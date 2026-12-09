@@ -12,6 +12,43 @@ const KEY = "exchange-activity:v1";
 const WRITE_EVERY_MS = 60_000;
 const local = new Map<string, { since: number; writtenAt: number }>();
 
+/**
+ * Arrival of a viewer, in this process only (the site runs as one container): the worker's idle
+ * poll waits on it, so opening the site starts the fast cadence at once instead of in up to 30 s.
+ */
+let lastArrivalAt = 0;
+const waiters = new Set<() => void>();
+
+function announceArrival(now: number) {
+  lastArrivalAt = Math.max(lastArrivalAt, now);
+  const woken = [...waiters];
+  waiters.clear();
+  for (const wake of woken) wake();
+}
+
+/** Resolves true once a viewer arrived at or after `after`, false after `maxMs` or on abort. */
+export function waitForArrival(
+  after: number,
+  maxMs: number,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (lastArrivalAt >= after) return Promise.resolve(true);
+  if (maxMs <= 0 || signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const done = (arrived: boolean) => {
+      clearTimeout(timer);
+      waiters.delete(wake);
+      signal?.removeEventListener("abort", abort);
+      resolve(arrived);
+    };
+    const wake = () => done(true);
+    const abort = () => done(false);
+    const timer = setTimeout(() => done(false), maxMs);
+    waiters.add(wake);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+}
+
 export function pruneActivity(
   value: unknown,
   now = Date.now(),
@@ -43,6 +80,7 @@ export async function markExchangeActivity(
   try {
     const cache = getCache();
     const current = pruneActivity(await cache.get(KEY), now);
+    const arrived = !current[userId];
     const since =
       current[userId]?.since ??
       (known && now - known.writtenAt < ACTIVITY_TTL_MS ? known.since : now);
@@ -52,6 +90,7 @@ export async function markExchangeActivity(
       name: "exchange-activity",
     });
     local.set(userId, { since, writtenAt: now });
+    if (arrived) announceArrival(now);
     return since;
   } catch {
     // Losing the signal only delays the fast cadence until the next idle slot.

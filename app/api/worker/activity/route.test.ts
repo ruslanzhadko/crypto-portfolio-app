@@ -37,4 +37,18 @@ describe("GET /api/worker/activity", () => {
     expect(body.users).toEqual(["viewer"]);
     expect(body.positionViews).toEqual([]);
   });
+
+  it("holds a long poll at most for the asked wait when nobody arrives", async () => {
+    vi.stubEnv("EXCHANGE_WORKER_SIGNAL_SECRET", secret);
+    const started = Date.now();
+    const res = await GET(
+      new NextRequest(
+        `http://localhost/api/worker/activity?wait=60&after=${started + 3_600_000}`,
+        { headers: { Authorization: `Bearer ${secret}` } },
+      ),
+    );
+    expect(res.status).toBe(200);
+    expect(Date.now() - started).toBeGreaterThanOrEqual(50);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
 });
