@@ -13,6 +13,31 @@ export interface ChangelogEntry {
  */
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    date: "2026-12-09",
+    title: {
+      ru: "Быстрее после открытия, надёжнее кошельки",
+      uk: "Швидше після відкриття, надійніші гаманці",
+      en: "Faster on open, more reliable wallets",
+    },
+    items: {
+      ru: [
+        "После открытия сайта балансы бирж начинают обновляться сразу, а не через полминуты.",
+        "Если основной провайдер данных о кошельках недоступен, балансы читаются через запасной, а токены не пропадают из портфеля.",
+        "Несуществующие страницы и ошибки показываются понятной страницей на вашем языке с кнопкой повтора.",
+      ],
+      uk: [
+        "Після відкриття сайту баланси бірж починають оновлюватися одразу, а не через пів хвилини.",
+        "Якщо основний провайдер даних про гаманці недоступний, баланси читаються через запасний, а токени не зникають з портфеля.",
+        "Неіснуючі сторінки та помилки показуються зрозумілою сторінкою вашою мовою з кнопкою повтору.",
+      ],
+      en: [
+        "Exchange balances start refreshing as soon as you open the site, not half a minute later.",
+        "When the main wallet data provider is down, balances are read from a backup one and tokens no longer drop out of the portfolio.",
+        "Missing pages and errors show a clear page in your language with a retry button.",
+      ],
+    },
+  },
+  {
     date: "2026-12-08",
     title: {
       ru: "Капитал точнее, кошельки быстрее",
