@@ -69,6 +69,7 @@ async function main() {
     if (!walletSync) return;
     for (const d of takeDueDeposits()) {
       const ok = await walletSync.request(d.userId, d.walletId);
+      if (ok) balances.walletsChanged(d.userId);
       console.log(
         `[exchange-worker] transfer suspected; wallet sync ${ok ? "requested" : "request failed"}`,
       );
@@ -106,7 +107,8 @@ async function main() {
         console.error("[balance-report] reload failed");
         return false;
       });
-      balances.tick();
+      // While the user is on the site the database is awake anyway: re-read wallets for the message.
+      balances.tick(Date.now(), (userId) => fast && isActive(userId));
       await alerts.resolveClosed();
       await alerts.importClosed();
       const corrected = (await alerts.recheckClosed()) || (await alerts.reconcileEstimates());
@@ -115,7 +117,8 @@ async function main() {
       // Yesterday's trading summary, once right after midnight in Kyiv.
       const summarized = await daily.maybeRun();
       // In idle mode nothing else keeps the database awake: close the pool after touching it.
-      if (!fast && (reloaded || transfersReloaded || balancesReloaded || corrected || users.length || summarized)) await prisma.$disconnect();
+      const balancesRead = balances.takeTouched();
+      if (!fast && (reloaded || transfersReloaded || balancesReloaded || balancesRead || corrected || users.length || summarized)) await prisma.$disconnect();
     } catch {
       console.error("[position-alerts] cycle failed; retrying next round");
     }
@@ -182,6 +185,8 @@ async function main() {
         fast = !activity || viewers.size > 0;
         await runAlerts(fast);
         await runPositionViews(fast);
+        // A transfer seen in the exchange history (every 2 min) syncs the wallet now, not at the next slot.
+        await requestWalletSyncs();
 
         if (fast) {
           if (!wasFast) await workerHeartbeat(owner);

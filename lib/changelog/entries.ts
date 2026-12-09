@@ -22,16 +22,19 @@ export const CHANGELOG: ChangelogEntry[] = [
     items: {
       ru: [
         "После открытия сайта балансы бирж начинают обновляться сразу, а не через полминуты.",
+        "Перевод со своего кошелька на свою биржу больше не учитывается дважды в сводке баланса в Telegram.",
         "Если основной провайдер данных о кошельках недоступен, балансы читаются через запасной, а токены не пропадают из портфеля.",
         "Несуществующие страницы и ошибки показываются понятной страницей на вашем языке с кнопкой повтора.",
       ],
       uk: [
         "Після відкриття сайту баланси бірж починають оновлюватися одразу, а не через пів хвилини.",
+        "Переказ зі свого гаманця на свою біржу більше не враховується двічі у зведенні балансу в Telegram.",
         "Якщо основний провайдер даних про гаманці недоступний, баланси читаються через запасний, а токени не зникають з портфеля.",
         "Неіснуючі сторінки та помилки показуються зрозумілою сторінкою вашою мовою з кнопкою повтору.",
       ],
       en: [
         "Exchange balances start refreshing as soon as you open the site, not half a minute later.",
+        "A transfer from your own wallet to your own exchange is no longer counted twice in the Telegram balance report.",
         "When the main wallet data provider is down, balances are read from a backup one and tokens no longer drop out of the portfolio.",
         "Missing pages and errors show a clear page in your language with a retry button.",
       ],

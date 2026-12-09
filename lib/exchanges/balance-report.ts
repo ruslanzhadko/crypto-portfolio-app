@@ -13,12 +13,15 @@ import { connectionClient } from "./worker";
  *
  * Load: PostgreSQL is read once per 30-minute window (when the worker's idle slot wakes it anyway):
  * the wallets' value and the stored exchange equity. Between windows the exchange part is read
- * straight from each exchange and kept in memory; nothing is written. Wallet value therefore moves
- * only at :00/:30, with the site's wallet price update.
+ * straight from each exchange and kept in memory; nothing is written. Wallet value is read again
+ * before a message while the database is awake anyway: the user is on the site, or a wallet sync was
+ * just requested after a transfer (else money moved from a wallet to an exchange counts twice).
  */
 const WINDOW_MS = 30 * 60_000;
 const MIN_INTERVAL_MS = 60_000;
 const RATE_LIMIT_PAUSE_MS = 30 * 60_000;
+/** The site syncs wallets within ~50 s of a request; the next message waits for it at most this long. */
+export const WALLET_SYNC_SETTLE_MS = 60_000;
 /**
  * The Kyiv day whose daily change was sent, kept in the lease table (name → owner): a worker started
  * just after midnight (a deploy at 00:05 on 09.12) has no memory of the message and sent it twice.
@@ -42,7 +45,18 @@ type Report = {
   day: string;
   /** Total of about 24 hours ago, loaded in the midnight window. */
   dayBase: string | null;
+  /** A wallet sync was requested: re-read the wallet value from then on (messages wait for it). */
+  walletsDueAt?: number;
 };
+
+type Overview = Awaited<ReturnType<typeof getCapitalOverview>>;
+
+function storedEquity(overview: Overview) {
+  const stored = new Map<string, string>();
+  for (const a of overview.accounts.filter((a) => a.included))
+    stored.set(a.connectionId, new D(stored.get(a.connectionId) ?? "0").plus(a.equityUsd ?? "0").toFixed());
+  return stored;
+}
 
 const ACTIVE = ["PENDING", "ACTIVE", "PARTIAL", "ERROR"];
 
@@ -83,6 +97,8 @@ export class BalanceReportService {
   private reports = new Map<string, Report>();
   private loadedWindow = -1;
   private busy = false;
+  /** The database was read outside the 30-minute window: an idle worker closes the pool after it. */
+  private touched = false;
   /** Connections that hit a rate limit are not read live until then. */
   private pausedUntil = new Map<string, number>();
 
@@ -112,9 +128,7 @@ export class BalanceReportService {
     const next = new Map<string, Report>();
     for (const r of rows) {
       const overview = await getCapitalOverview(r.userId, { relaxed: true });
-      const stored = new Map<string, string>();
-      for (const a of overview.accounts.filter((a) => a.included))
-        stored.set(a.connectionId, new D(stored.get(a.connectionId) ?? "0").plus(a.equityUsd ?? "0").toFixed());
+      const stored = storedEquity(overview);
       const live = exchangesEnabled(r.userId)
         ? await prisma.exchangeConnection.findMany({
             where: { userId: r.userId, status: { in: ACTIVE as never } },
@@ -141,6 +155,7 @@ export class BalanceReportService {
         lastAt: known?.lastAt ?? null,
         day,
         dayBase,
+        walletsDueAt: known?.walletsDueAt,
       });
     }
     this.reports = next;
@@ -164,13 +179,32 @@ export class BalanceReportService {
     return row && row.bucket.getTime() > now - 90_000_000 ? row.totalUsd.toFixed() : null;
   }
 
-  /** Starts the due reports in the background; never blocks the worker loop. */
-  tick(now = Date.now()) {
+  /** True once after a message read the database (see `touched`). */
+  takeTouched() {
+    const touched = this.touched;
+    this.touched = false;
+    return touched;
+  }
+
+  /** The site was asked to sync this user's wallets: count their new value in the next message. */
+  walletsChanged(userId: string, now = Date.now()) {
+    for (const r of this.reports.values())
+      if (r.userId === userId) r.walletsDueAt = now + WALLET_SYNC_SETTLE_MS;
+  }
+
+  /**
+   * Starts the due reports in the background; never blocks the worker loop. `awake(userId)`: the
+   * database is in use for this user anyway (they are on the site), so the wallet value is re-read.
+   */
+  tick(now = Date.now(), awake: (userId: string) => boolean = () => false) {
     if (this.busy) return;
-    const due = [...this.reports.values()].filter((r) => r.nextAt <= now);
+    // A message due while a wallet sync runs waits for it instead of counting the money twice.
+    const due = [...this.reports.values()].filter(
+      (r) => r.nextAt <= now && !(r.walletsDueAt !== undefined && r.walletsDueAt > now),
+    );
     if (!due.length) return;
     this.busy = true;
-    void Promise.allSettled(due.map((r) => this.send(r, now))).finally(() => {
+    void Promise.allSettled(due.map((r) => this.send(r, now, awake(r.userId)))).finally(() => {
       this.busy = false;
     });
   }
@@ -195,8 +229,20 @@ export class BalanceReportService {
     return new D(report.walletsUsd).plus(sum([...values.values()])).toFixed();
   }
 
-  async send(report: Report, now = Date.now()) {
+  async send(report: Report, now = Date.now(), awake = false) {
     report.nextAt = now + report.intervalMs;
+    if (awake || (report.walletsDueAt !== undefined && report.walletsDueAt <= now)) {
+      this.touched = true;
+      try {
+        const overview = await getCapitalOverview(report.userId, { relaxed: true });
+        report.walletsUsd = overview.walletsUsd;
+        report.stored = storedEquity(overview);
+        report.walletsDueAt = undefined;
+      } catch {
+        report.walletsDueAt = undefined;
+        console.warn("[balance-report] wallet value not refreshed");
+      }
+    }
     const total = await this.total(report, now);
     try {
       const daily = report.dayBase !== null;

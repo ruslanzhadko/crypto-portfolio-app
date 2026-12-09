@@ -34,6 +34,7 @@ vi.mock("@/lib/services/telegram", async (original) => ({
 }));
 import { ExchangeError, type SyncResult } from "./types";
 import { BalanceReportService, formatBalanceReport, liveEquity } from "./balance-report";
+import { getCapitalOverview } from "./portfolio";
 
 const account = (equityUsd: string | null, kind: "spot" | "futures" = "futures", errorCode = null as never) => ({
   accountKey: kind,
@@ -135,6 +136,32 @@ describe("BalanceReportService", () => {
     second.tick(midnight + 300_000);
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
     expect(send.mock.calls[1]![1]).not.toContain("За сутки");
+    vi.unstubAllEnvs();
+  });
+
+  it("re-reads the wallet value while the user is on the site", async () => {
+    fetchMock.mockResolvedValue(result(account("70")));
+    vi.mocked(getCapitalOverview).mockResolvedValueOnce({ walletsUsd: "60", accounts: [] } as never);
+    const service = new BalanceReportService();
+    await service.send(report(), 1000, true);
+    expect(send.mock.calls[0]![1]).toContain("$200.00");
+    expect(service.takeTouched()).toBe(true);
+    expect(service.takeTouched()).toBe(false);
+  });
+
+  it("holds the message for a requested wallet sync, then counts the new wallet value", async () => {
+    vi.stubEnv("TELEGRAM_BOT_TOKEN", "t");
+    const t = Date.parse("2026-11-28T10:00:00Z");
+    const service = new BalanceReportService();
+    await service.reload(t);
+    // Money moved from a wallet to an exchange: the site syncs the wallets.
+    service.walletsChanged("u", t);
+    vi.mocked(getCapitalOverview).mockResolvedValueOnce({ walletsUsd: "60", accounts: [] } as never);
+    service.tick(t + 1_000);
+    expect(send).not.toHaveBeenCalled();
+    service.tick(t + 61_000);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    expect(send.mock.calls[0]![1]).toContain("<b>$60.00</b>");
     vi.unstubAllEnvs();
   });
 });
